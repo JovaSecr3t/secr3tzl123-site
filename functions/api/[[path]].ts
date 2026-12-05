@@ -273,11 +273,13 @@ function generatePersonalId(): string {
   return `u_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
+const DEFAULT_TURNSTILE_SITE_KEY = "0x4AAAAAAGgtD0azMC6oZped";
+
 function getTurnstileConfig(env: Env): { enabled: boolean; siteKey: string; secret: string } {
-  const siteKey = (env.TURNSTILE_SITE_KEY || "").trim();
+  const siteKey = (env.TURNSTILE_SITE_KEY || DEFAULT_TURNSTILE_SITE_KEY).trim();
   const secret = (env.TURNSTILE_SECRET || "").trim();
   const enabled = Boolean(siteKey && secret);
-  return { enabled, siteKey: enabled ? siteKey : "", secret };
+  return { enabled, siteKey, secret };
 }
 
 async function verifyTurnstileToken(

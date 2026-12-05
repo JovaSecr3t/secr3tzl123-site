@@ -206,8 +206,14 @@ watch(
     </template>
 
     <div v-else class="cf-verify-hint">
-      在 Cloudflare Pages 环境变量配置 <code>TURNSTILE_SITE_KEY</code> 与
-      <code>TURNSTILE_SECRET</code> 后，此处将自动显示「确认您是真人」安全勾选框。
+      <template v-if="siteKey">
+        已配置站点密钥 <code>{{ siteKey }}</code>，请在 Cloudflare Pages 环境变量中添加加密的
+        <code>TURNSTILE_SECRET</code> 后自动启用「确认您是真人」验证。
+      </template>
+      <template v-else>
+        在 Cloudflare Pages 环境变量配置 <code>TURNSTILE_SITE_KEY</code> 与
+        <code>TURNSTILE_SECRET</code> 后，此处将自动显示「确认您是真人」安全勾选框。
+      </template>
     </div>
   </div>
 </template>
