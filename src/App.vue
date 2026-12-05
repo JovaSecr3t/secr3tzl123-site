@@ -76,6 +76,7 @@ const userId = ref<string | null>(null);
 const userUid = ref<number | null>(null);
 const userPersonalId = ref<string>("");
 const personalIdChanged = ref<boolean>(false);
+const nextPersonalIdChangeAt = ref<string | null>(null);
 const userEmail = ref<string | null>(null);
 const userName = ref<string>("");
 const userRole = ref<UserRole>("user");
@@ -296,6 +297,7 @@ function applyUserSession(res: AuthSessionResponse): void {
     res.can_change_personal_id !== undefined
       ? !res.can_change_personal_id
       : Boolean(res.personal_id_changed);
+  nextPersonalIdChangeAt.value = res.next_personal_id_change_at ?? null;
   userName.value = res.username || "";
   userEmail.value = res.email || null;
   userRole.value = res.role || "user";
@@ -310,6 +312,7 @@ function clearUserSession(): void {
   userUid.value = null;
   userPersonalId.value = "";
   personalIdChanged.value = false;
+  nextPersonalIdChangeAt.value = null;
   userName.value = "";
   userEmail.value = null;
   userRole.value = "user";
@@ -1265,22 +1268,25 @@ async function handleUpdatePersonalId(): Promise<void> {
     showNotice("个人 ID 需为 3~24 位字母、数字、下划线或短横线");
     return;
   }
-  if (!window.confirm(`确认将个人 ID 修改为「${nextId}」吗？修改后将无法再次更改。`)) {
+  if (!window.confirm(`确认将个人 ID 修改为「${nextId}」吗？修改后需间隔 7 天才可再次修改。`)) {
     return;
   }
   savingPersonalId.value = true;
   try {
-    const res = await request<{ ok: boolean; personal_id: string; personal_id_changed: boolean }>(
-      "/api/user/personal-id",
-      {
-        method: "PATCH",
-        body: JSON.stringify({ personal_id: nextId }),
-      }
-    );
+    const res = await request<{
+      ok: boolean;
+      personal_id: string;
+      can_change_personal_id?: boolean;
+      next_personal_id_change_at?: string | null;
+    }>("/api/user/personal-id", {
+      method: "PATCH",
+      body: JSON.stringify({ personal_id: nextId }),
+    });
     userPersonalId.value = res.personal_id;
-    personalIdChanged.value = true;
+    personalIdChanged.value = res.can_change_personal_id === false || true;
+    nextPersonalIdChangeAt.value = res.next_personal_id_change_at ?? null;
     profileIdInput.value = res.personal_id;
-    showNotice("个人 ID 修改成功（唯一修改机会已使用）");
+    showNotice("个人 ID 修改成功（7 天后可再次修改）");
   } catch (err: unknown) {
     showNotice(getErrorMessage(err, "修改个人 ID 失败"));
   } finally {
@@ -1706,6 +1712,7 @@ onUnmounted(() => {
         :user-uid="userUid"
         :user-personal-id="userPersonalId"
         :personal-id-changed="personalIdChanged"
+        :next-personal-id-change-at="nextPersonalIdChangeAt"
         :user-email="userEmail"
         :user-status="userStatus"
         :is-admin="isAdmin"
@@ -1719,7 +1726,7 @@ onUnmounted(() => {
     </main>
 
     <footer class="site-footer">
-      <p>© 2026 Vue 3 + TypeScript + Cloudflare D1 社区</p>
+      <p>© 2026 Secr3tZL 保留所有权利 本网站是基于Vue 3 + Cloudflare D1 构建的社区</p>
     </footer>
   </div>
 

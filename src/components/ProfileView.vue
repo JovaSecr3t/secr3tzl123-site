@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { UserStatus } from "../types/community";
-import { getInitials, getStatusLabel } from "../utils/community";
+import { formatTime, getInitials, getStatusLabel } from "../utils/community";
 import AppIcon from "./AppIcon.vue";
 
 defineProps<{
@@ -8,6 +8,7 @@ defineProps<{
   userUid: number | null;
   userPersonalId: string;
   personalIdChanged: boolean;
+  nextPersonalIdChangeAt: string | null;
   userEmail: string | null;
   userStatus: UserStatus;
   isAdmin: boolean;
@@ -35,7 +36,7 @@ defineEmits<{
           <AppIcon name="user" :size="19" />
           <span>用户中心</span>
         </h2>
-        <p class="section-sub">管理你的专属 UID、个人 ID（限改 1 次）与显示用户名</p>
+        <p class="section-sub">管理你的专属 UID、个人 ID（每 7 天可改 1 次）与显示用户名</p>
       </div>
       <div class="row-gap">
         <span class="status-badge" :class="userStatus">{{ getStatusLabel(userStatus) }}</span>
@@ -102,10 +103,10 @@ defineEmits<{
           <div>
             <h3 class="sub-heading icon-inline" style="margin-bottom: 4px; color: var(--text-main)">
               <AppIcon name="hash" :size="15" />
-              <span>个人 ID（限改 1 次）</span>
+              <span>个人 ID（每 7 天可改 1 次）</span>
             </h3>
             <p class="card-meta">
-              可用于登录与身份识别，支持 3~24 位字母、数字、下划线（_）或短横线（-）
+              可用于登录与身份识别，支持 3~24 位字母、数字、下划线（_）或短横线（-），每 7 天允许修改一次
             </p>
           </div>
 
@@ -117,8 +118,12 @@ defineEmits<{
           </div>
           <div v-else-if="personalIdChanged" class="notice-bar">
             <span class="icon-inline">
-              <AppIcon name="lock" :size="14" />
-              <span>个人 ID 已修改，冷却期内暂无法再次更改</span>
+              <AppIcon name="clock" :size="14" />
+              <span>
+                个人 ID 修改冷却中（每 7 天限改 1 次）{{
+                  nextPersonalIdChangeAt ? `，下次可修改时间：${formatTime(nextPersonalIdChangeAt)}` : ""
+                }}
+              </span>
             </span>
           </div>
           <form v-else class="row-gap" @submit.prevent="$emit('update-personal-id')">
@@ -129,7 +134,7 @@ defineEmits<{
               class="field-input"
               style="flex: 1; min-width: 180px"
               :disabled="isDisabledUser"
-              placeholder="自定义个人 ID（3~24 位字母/数字/_/-，仅可修改一次）"
+              placeholder="自定义个人 ID（3~24 位字母/数字/_/-，每 7 天可改一次）"
               @input="$emit('update:profileIdInput', ($event.target as HTMLInputElement).value)"
             />
             <button
@@ -143,7 +148,7 @@ defineEmits<{
                 profileIdInput.trim() === userPersonalId
               "
             >
-              {{ savingPersonalId ? "保存中..." : "修改个人 ID（限1次）" }}
+              {{ savingPersonalId ? "保存中..." : "修改个人 ID" }}
             </button>
           </form>
         </div>
