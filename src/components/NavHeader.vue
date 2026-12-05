@@ -44,7 +44,7 @@ const emit = defineEmits<{
         @click="emit('update:activeTab', 'home')"
       >
         <span class="brand-avatar">{{ getInitials(displayCurrentUser) }}</span>
-        <span>欢迎您，{{ displayCurrentUser }}</span>
+        <span>{{ displayCurrentUser }}</span>
         <span v-if="isLoggedIn && userUid" class="uid-tag">#{{ userUid }}</span>
       </button>
 
@@ -70,15 +70,6 @@ const emit = defineEmits<{
         <button
           type="button"
           class="nav-pill"
-          :class="{ active: activeTab === 'moments' }"
-          @click="emit('update:activeTab', 'moments')"
-        >
-          <AppIcon name="sparkles" :size="15" />
-          <span>日常动态</span>
-        </button>
-        <button
-          type="button"
-          class="nav-pill"
           :class="{ active: activeTab === 'friends' }"
           @click="emit('update:activeTab', 'friends')"
         >
@@ -96,21 +87,12 @@ const emit = defineEmits<{
         >
           <AppIcon name="message-circle" :size="15" />
           <span>私聊</span>
-          <span v-if="isLoggedIn && unreadDmCount > 0" class="nav-badge">
-            {{ unreadDmCount > 99 ? "99+" : unreadDmCount }}
-          </span>
-        </button>
-        <button
-          v-if="isLoggedIn"
-          type="button"
-          class="nav-pill"
-          :class="{ active: activeTab === 'notifications' }"
-          @click="emit('update:activeTab', 'notifications')"
-        >
-          <AppIcon name="bell" :size="15" />
-          <span>通知</span>
-          <span v-if="unreadNotifCount > 0" class="nav-badge">
-            {{ unreadNotifCount > 99 ? "99+" : unreadNotifCount }}
+          <span v-if="isLoggedIn && unreadDmCount + unreadNotifCount > 0" class="nav-badge">
+            {{
+              unreadDmCount + unreadNotifCount > 99
+                ? "99+"
+                : unreadDmCount + unreadNotifCount
+            }}
           </span>
         </button>
         <button

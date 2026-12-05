@@ -109,10 +109,16 @@ defineEmits<{
             </p>
           </div>
 
-          <div v-if="personalIdChanged" class="notice-bar">
+          <div v-if="userId === 'admin_root'" class="notice-bar">
+            <span class="icon-inline">
+              <AppIcon name="shield-check" :size="14" />
+              <span>系统默认管理员个人 ID（admin_root）受保护，不可修改。</span>
+            </span>
+          </div>
+          <div v-else-if="personalIdChanged" class="notice-bar">
             <span class="icon-inline">
               <AppIcon name="lock" :size="14" />
-              <span>个人 ID 已修改过 1 次，无法再次更改</span>
+              <span>个人 ID 已修改，冷却期内暂无法再次更改</span>
             </span>
           </div>
           <form v-else class="row-gap" @submit.prevent="$emit('update-personal-id')">
@@ -151,13 +157,7 @@ defineEmits<{
             <p class="card-meta">绑定邮箱：{{ userEmail || "未填写" }}</p>
           </div>
 
-          <div v-if="userId === 'admin_root'" class="notice-bar">
-            <span class="icon-inline">
-              <AppIcon name="shield-check" :size="14" />
-              <span>默认管理员 admin 用户名受系统保护，不可修改。</span>
-            </span>
-          </div>
-          <form v-else class="col-gap" @submit.prevent="$emit('update-username')">
+          <form class="col-gap" @submit.prevent="$emit('update-username')">
             <input
               :value="profileNameInput"
               type="text"

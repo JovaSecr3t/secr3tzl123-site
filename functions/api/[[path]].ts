@@ -291,14 +291,15 @@ async function getCurrentUser(
     .first<UserRow>();
   if (!user) return null;
 
+  const isRootAdmin = user.id === "admin_root";
   const cooldown = computePersonalIdCooldown(user.personal_id_updated_at);
   return {
     id: user.id,
     uid: user.uid,
     personal_id: user.personal_id || user.id,
     personal_id_updated_at: user.personal_id_updated_at || null,
-    can_change_personal_id: cooldown.canChange,
-    next_personal_id_change_at: cooldown.nextChangeAt,
+    can_change_personal_id: isRootAdmin ? false : cooldown.canChange,
+    next_personal_id_change_at: isRootAdmin ? null : cooldown.nextChangeAt,
     username: user.username,
     email: user.email || null,
     role: normalizeRole(user.role),
@@ -552,6 +553,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           return jsonRes({ error: "该账号已被封号，无法登录，请联系管理员解禁" }, 403);
         }
 
+        const isRootAdmin = user.id === "admin_root";
         const cooldown = computePersonalIdCooldown(user.personal_id_updated_at);
         const token = await signToken(user.id, secret);
         return jsonRes({
@@ -559,8 +561,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           uid: user.uid,
           personal_id: user.personal_id || user.id,
           personal_id_updated_at: user.personal_id_updated_at || null,
-          can_change_personal_id: cooldown.canChange,
-          next_personal_id_change_at: cooldown.nextChangeAt,
+          can_change_personal_id: isRootAdmin ? false : cooldown.canChange,
+          next_personal_id_change_at: isRootAdmin ? null : cooldown.nextChangeAt,
           username: user.username,
           email: user.email || null,
           role: normalizeRole(user.role),
@@ -577,14 +579,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       if (errRes || !currentUser) return errRes ?? jsonRes({ error: "请先登录" }, 401);
 
       if (segments[1] === "profile" && method === "PATCH") {
-        if (currentUser.id === "admin_root" || currentUser.username.toLowerCase() === "admin") {
-          return jsonRes({ error: "默认管理员 admin 用户名不可修改" }, 403);
-        }
         const body = await readJsonBody(request);
         const username = String(body.username || "").trim();
         const nameErr = validateUsername(username);
         if (nameErr) return jsonRes({ error: nameErr }, 400);
-        if (username.toLowerCase() === "admin") {
+        if (username.toLowerCase() === "admin" && currentUser.id !== "admin_root") {
           return jsonRes({ error: "admin 为系统保留用户名" }, 403);
         }
 
@@ -602,6 +601,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       }
 
       if (segments[1] === "personal-id" && method === "PATCH") {
+        if (currentUser.id === "admin_root") {
+          return jsonRes({ error: "系统默认管理员个人 ID 受保护，不可修改" }, 403);
+        }
         const cooldown = computePersonalIdCooldown(currentUser.personal_id_updated_at);
         if (!cooldown.canChange && cooldown.nextChangeAt) {
           const remainMs = Math.max(0, Date.parse(cooldown.nextChangeAt) - Date.now());
@@ -1262,7 +1264,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           uid,
           personal_id: id,
           personal_id_updated_at: null,
-          can_change_personal_id: true,
+          can_change_personal_id: false,
           next_personal_id_change_at: null,
           username: "admin",
           email,

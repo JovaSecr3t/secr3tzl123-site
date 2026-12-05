@@ -54,6 +54,8 @@ import {
 } from "./utils/community";
 
 const activeTab = ref<FrontendTab>("home");
+const communitySubTab = ref<"posts" | "moments">("posts");
+const chatSubTab = ref<"dm" | "notifications">("dm");
 const isAdminRoute = ref<boolean>(window.location.pathname.replace(/\/+$/, "") === "/admin");
 const theme = ref<ThemeMode>("dark");
 const palette = ref<PaletteKey>("ocean");
@@ -483,6 +485,7 @@ async function openChatWithPeer(peer: {
 }): Promise<void> {
   viewingUserProfile.value = null;
   activeTab.value = "chat";
+  chatSubTab.value = "dm";
   activeChatPeerId.value = peer.id;
   activeChatPeerName.value = peer.username;
   activeChatPeerUid.value = peer.uid;
@@ -801,10 +804,23 @@ function navigateTab(tab: FrontendTab): void {
     openProfileTab();
     return;
   }
+  if (tab === "moments") {
+    activeTab.value = "community";
+    communitySubTab.value = "moments";
+    return;
+  }
+  if (tab === "notifications") {
+    activeTab.value = "chat";
+    chatSubTab.value = "notifications";
+    if (isLoggedIn.value) void fetchNotifications();
+    return;
+  }
   activeTab.value = tab;
   if (tab === "friends" && isLoggedIn.value) void fetchFriends();
-  if (tab === "chat" && isLoggedIn.value) void fetchConversations();
-  if (tab === "notifications" && isLoggedIn.value) void fetchNotifications();
+  if (tab === "chat" && isLoggedIn.value) {
+    void fetchConversations();
+    void fetchNotifications();
+  }
 }
 
 function openAuthModal(mode: AuthMode = "login"): void {
@@ -1506,49 +1522,79 @@ onUnmounted(() => {
         @open-all-announcements="showAllAnnouncements = true"
       />
 
-      <CommunityView
-        v-else-if="activeTab === 'community'"
-        v-model:comment-input="commentInput"
-        :public-posts="publicPosts"
-        :loading-data="loadingData"
-        :is-logged-in="isLoggedIn"
-        :is-admin="isAdmin"
-        :is-disabled-user="isDisabledUser"
-        :open-comment-post-id="openCommentPostId"
-        :comment-tree="commentTree"
-        :loading-comments="loadingComments"
-        :reply-target="replyTarget"
-        :submitting-comment="submittingComment"
-        @open-post="openPostModal"
-        @read-post="readingPost = $event"
-        @toggle-like="handleToggleLike"
-        @toggle-comments="toggleCommentsPanel"
-        @toggle-visibility="handleTogglePostVisibility"
-        @delete-post="handleDeletePost"
-        @toggle-comment-like="handleToggleCommentLike"
-        @start-reply="startReply"
-        @cancel-reply="replyTarget = null"
-        @delete-comment="handleDeleteComment"
-        @submit-comment="handleSubmitComment"
-      />
+      <!-- 社区与日常动态（双子模块合并） -->
+      <div v-else-if="activeTab === 'community'" class="col-gap">
+        <div class="module-tabs-bar" role="tablist" aria-label="社区子模块">
+          <button
+            type="button"
+            role="tab"
+            class="module-tab-btn"
+            :class="{ active: communitySubTab === 'posts' }"
+            :aria-selected="communitySubTab === 'posts'"
+            @click="communitySubTab = 'posts'"
+          >
+            <AppIcon name="compass" :size="16" />
+            <span>社区帖子</span>
+            <span class="module-tab-count">{{ publicPosts.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="module-tab-btn"
+            :class="{ active: communitySubTab === 'moments' }"
+            :aria-selected="communitySubTab === 'moments'"
+            @click="communitySubTab = 'moments'"
+          >
+            <AppIcon name="sparkles" :size="16" />
+            <span>日常动态</span>
+            <span class="module-tab-count">{{ publicNotes.length }}</span>
+          </button>
+        </div>
 
-      <MomentsView
-        v-else-if="activeTab === 'moments'"
-        v-model:note-content="noteContent"
-        v-model:mood="mood"
-        :public-notes="publicNotes"
-        :is-logged-in="isLoggedIn"
-        :is-admin="isAdmin"
-        :is-disabled-user="isDisabledUser"
-        :note-is-public="noteIsPublic"
-        :publishing-note="publishingNote"
-        :moods="MOODS"
-        @toggle-note-public="noteIsPublic = !noteIsPublic"
-        @publish-note="handlePublishNote"
-        @open-auth="openAuthModal"
-        @toggle-note-visibility="handleToggleNoteVisibility"
-        @delete-note="handleDeleteNote"
-      />
+        <CommunityView
+          v-if="communitySubTab === 'posts'"
+          v-model:comment-input="commentInput"
+          :public-posts="publicPosts"
+          :loading-data="loadingData"
+          :is-logged-in="isLoggedIn"
+          :is-admin="isAdmin"
+          :is-disabled-user="isDisabledUser"
+          :open-comment-post-id="openCommentPostId"
+          :comment-tree="commentTree"
+          :loading-comments="loadingComments"
+          :reply-target="replyTarget"
+          :submitting-comment="submittingComment"
+          @open-post="openPostModal"
+          @read-post="readingPost = $event"
+          @toggle-like="handleToggleLike"
+          @toggle-comments="toggleCommentsPanel"
+          @toggle-visibility="handleTogglePostVisibility"
+          @delete-post="handleDeletePost"
+          @toggle-comment-like="handleToggleCommentLike"
+          @start-reply="startReply"
+          @cancel-reply="replyTarget = null"
+          @delete-comment="handleDeleteComment"
+          @submit-comment="handleSubmitComment"
+        />
+
+        <MomentsView
+          v-else
+          v-model:note-content="noteContent"
+          v-model:mood="mood"
+          :public-notes="publicNotes"
+          :is-logged-in="isLoggedIn"
+          :is-admin="isAdmin"
+          :is-disabled-user="isDisabledUser"
+          :note-is-public="noteIsPublic"
+          :publishing-note="publishingNote"
+          :moods="MOODS"
+          @toggle-note-public="noteIsPublic = !noteIsPublic"
+          @publish-note="handlePublishNote"
+          @open-auth="openAuthModal"
+          @toggle-note-visibility="handleToggleNoteVisibility"
+          @delete-note="handleDeleteNote"
+        />
+      </div>
 
       <FriendsView
         v-else-if="activeTab === 'friends'"
@@ -1571,38 +1617,72 @@ onUnmounted(() => {
         @open-user="openUserProfile"
       />
 
-      <ChatView
-        v-else-if="activeTab === 'chat'"
-        v-model:message-input="messageInput"
-        :is-logged-in="isLoggedIn"
-        :is-disabled-user="isDisabledUser"
-        :conversations="conversations"
-        :active-peer-id="activeChatPeerId"
-        :active-peer-name="activeChatPeerName"
-        :active-peer-uid="activeChatPeerUid"
-        :messages="directMessages"
-        :loading-messages="loadingMessages"
-        :sending-message="sendingMessage"
-        @open-auth="openAuthModal"
-        @go-friends="navigateTab('friends')"
-        @refresh-conversations="fetchConversations"
-        @select-peer="selectChatPeer"
-        @refresh-messages="activeChatPeerId && fetchChatMessages(activeChatPeerId)"
-        @send-message="handleSendDirectMessage"
-        @open-user="openUserProfile"
-      />
+      <!-- 私聊与通知（双子模块合并） -->
+      <div v-else-if="activeTab === 'chat'" class="col-gap">
+        <div class="module-tabs-bar" role="tablist" aria-label="私聊与通知子模块">
+          <button
+            type="button"
+            role="tab"
+            class="module-tab-btn"
+            :class="{ active: chatSubTab === 'dm' }"
+            :aria-selected="chatSubTab === 'dm'"
+            @click="chatSubTab = 'dm'; isLoggedIn && fetchConversations()"
+          >
+            <AppIcon name="message-circle" :size="16" />
+            <span>好友私聊</span>
+            <span v-if="isLoggedIn && unreadDmCount > 0" class="nav-badge">
+              {{ unreadDmCount > 99 ? "99+" : unreadDmCount }}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="module-tab-btn"
+            :class="{ active: chatSubTab === 'notifications' }"
+            :aria-selected="chatSubTab === 'notifications'"
+            @click="chatSubTab = 'notifications'; isLoggedIn && fetchNotifications()"
+          >
+            <AppIcon name="bell" :size="16" />
+            <span>消息通知</span>
+            <span v-if="isLoggedIn && unreadNotifCount > 0" class="nav-badge">
+              {{ unreadNotifCount > 99 ? "99+" : unreadNotifCount }}
+            </span>
+          </button>
+        </div>
 
-      <NotificationsView
-        v-else-if="activeTab === 'notifications'"
-        :is-logged-in="isLoggedIn"
-        :notifications="notificationsList"
-        :unread-count="unreadNotifCount"
-        :loading-notifications="loadingNotifications"
-        @open-auth="openAuthModal"
-        @refresh="fetchNotifications"
-        @mark-all-read="handleMarkAllNotificationsRead"
-        @click-item="handleClickNotification"
-      />
+        <ChatView
+          v-if="chatSubTab === 'dm'"
+          v-model:message-input="messageInput"
+          :is-logged-in="isLoggedIn"
+          :is-disabled-user="isDisabledUser"
+          :conversations="conversations"
+          :active-peer-id="activeChatPeerId"
+          :active-peer-name="activeChatPeerName"
+          :active-peer-uid="activeChatPeerUid"
+          :messages="directMessages"
+          :loading-messages="loadingMessages"
+          :sending-message="sendingMessage"
+          @open-auth="openAuthModal"
+          @go-friends="navigateTab('friends')"
+          @refresh-conversations="fetchConversations"
+          @select-peer="selectChatPeer"
+          @refresh-messages="activeChatPeerId && fetchChatMessages(activeChatPeerId)"
+          @send-message="handleSendDirectMessage"
+          @open-user="openUserProfile"
+        />
+
+        <NotificationsView
+          v-else
+          :is-logged-in="isLoggedIn"
+          :notifications="notificationsList"
+          :unread-count="unreadNotifCount"
+          :loading-notifications="loadingNotifications"
+          @open-auth="openAuthModal"
+          @refresh="fetchNotifications"
+          @mark-all-read="handleMarkAllNotificationsRead"
+          @click-item="handleClickNotification"
+        />
+      </div>
 
       <PrivateSpaceView
         v-else-if="activeTab === 'private_space'"
