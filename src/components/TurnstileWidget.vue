@@ -14,6 +14,7 @@ interface TurnstileRenderOptions {
 }
 
 interface TurnstileApi {
+  ready?: (cb: () => void) => void;
   render: (container: HTMLElement, options: TurnstileRenderOptions) => string;
   reset: (widgetId?: string) => void;
   remove: (widgetId?: string) => void;
@@ -95,6 +96,20 @@ function cleanupWidget(): void {
   widgetId.value = null;
 }
 
+function formatTurnstileError(code?: string): string {
+  const c = String(code || "").trim();
+  if (c === "110200") {
+    return `当前域名（${window.location.hostname}）未添加到 Cloudflare Turnstile 允许域名列表（错误码 110200）`;
+  }
+  if (c === "110100" || c === "110110") {
+    return `Turnstile 站点密钥无效或已停用（错误码 ${c}）`;
+  }
+  if (c === "110600" || c === "110620") {
+    return `验证超时，请点击重试（错误码 ${c}）`;
+  }
+  return c ? `安全验证加载异常（错误码 ${c}），请点击重试` : "安全验证加载异常，请点击重试";
+}
+
 async function mountWidget(): Promise<void> {
   cleanupWidget();
   emit("update:modelValue", "");
@@ -110,29 +125,38 @@ async function mountWidget(): Promise<void> {
     await ensureTurnstileScript();
     if (!containerRef.value || !window.turnstile) return;
 
-    widgetId.value = window.turnstile.render(containerRef.value, {
-      sitekey: props.siteKey,
-      action: props.action,
-      theme: props.theme,
-      language: "zh-cn",
-      size: "flexible",
-      callback: (token: string) => {
-        status.value = "verified";
-        errorText.value = "";
-        emit("update:modelValue", token);
-      },
-      "expired-callback": () => {
-        status.value = "ready";
-        emit("update:modelValue", "");
-      },
-      "error-callback": () => {
-        status.value = "error";
-        errorText.value = "安全验证加载异常，请点击重试";
-        emit("update:modelValue", "");
-        emit("error", errorText.value);
-      },
-    });
-    status.value = "ready";
+    const renderNow = () => {
+      if (!containerRef.value || !window.turnstile) return;
+      widgetId.value = window.turnstile.render(containerRef.value, {
+        sitekey: props.siteKey,
+        action: props.action,
+        theme: props.theme,
+        language: "zh-CN",
+        size: "flexible",
+        callback: (token: string) => {
+          status.value = "verified";
+          errorText.value = "";
+          emit("update:modelValue", token);
+        },
+        "expired-callback": () => {
+          status.value = "ready";
+          emit("update:modelValue", "");
+        },
+        "error-callback": (code?: string) => {
+          status.value = "error";
+          errorText.value = formatTurnstileError(code);
+          emit("update:modelValue", "");
+          emit("error", errorText.value);
+        },
+      });
+      status.value = "ready";
+    };
+
+    if (typeof window.turnstile.ready === "function") {
+      window.turnstile.ready(renderNow);
+    } else {
+      renderNow();
+    }
   } catch (err: unknown) {
     status.value = "error";
     errorText.value = err instanceof Error ? err.message : "安全验证初始化失败";

@@ -323,7 +323,18 @@ async function verifyTurnstileToken(
   }
 
   if (!result.success) {
-    return jsonRes({ error: "Cloudflare 人机验证未通过或已过期，请重新勾选" }, 403);
+    const codes = Array.isArray(result["error-codes"]) ? result["error-codes"] : [];
+    if (codes.includes("invalid-input-secret") || codes.includes("missing-input-secret")) {
+      return jsonRes(
+        { error: "后端 TURNSTILE_SECRET 密钥配置有误，请检查 Cloudflare Pages 环境变量" },
+        403
+      );
+    }
+    if (codes.includes("timeout-or-duplicate")) {
+      return jsonRes({ error: "人机验证已过期或已使用，请重新勾选后再试" }, 403);
+    }
+    const detail = codes.length > 0 ? `（${codes.join(", ")}）` : "";
+    return jsonRes({ error: `Cloudflare 人机验证未通过${detail}，请重新勾选` }, 403);
   }
 
   if (result.action && !allowedActions.includes(result.action)) {
