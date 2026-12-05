@@ -333,7 +333,13 @@ async function createNotification(
   params: {
     userId: string;
     actorId: string;
-    type: "like_post" | "like_comment" | "comment_post" | "reply_comment" | "dm";
+    type:
+      | "like_post"
+      | "like_comment"
+      | "comment_post"
+      | "reply_comment"
+      | "dm"
+      | "announcement";
     targetId: string | null;
     preview: string;
   }
@@ -356,6 +362,43 @@ async function createNotification(
       .run();
   } catch {
     // 通知写入异常不影响主业务流程
+  }
+}
+
+async function broadcastAnnouncementNotification(
+  db: D1Database,
+  params: {
+    actorId: string;
+    announcementId: string;
+    title: string;
+    content: string;
+  }
+): Promise<number> {
+  try {
+    const { results } = await db
+      .prepare("SELECT id FROM users WHERE status != 'banned'")
+      .all<{ id: string }>();
+    if (!results || results.length === 0) return 0;
+
+    const now = new Date().toISOString();
+    const summary = params.content.replace(/\s+/g, " ").trim();
+    const preview = `【站点公告】${params.title}${summary ? `：${summary}` : ""}`.slice(0, 120);
+
+    const chunkSize = 80;
+    for (let i = 0; i < results.length; i += chunkSize) {
+      const chunk = results.slice(i, i + chunkSize);
+      const stmts = chunk.map((u) =>
+        db
+          .prepare(
+            "INSERT INTO notifications (id, user_id, actor_id, type, target_id, preview, is_read, created_at) VALUES (?, ?, ?, 'announcement', ?, ?, 0, ?)"
+          )
+          .bind(crypto.randomUUID(), u.id, params.actorId, params.announcementId, preview, now)
+      );
+      await db.batch(stmts);
+    }
+    return results.length;
+  } catch {
+    return 0;
   }
 }
 
@@ -630,16 +673,29 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         const title = String(body.title || "").trim();
         const content = String(body.content || "").trim();
         if (!title || !content) return jsonRes({ error: "公告标题和内容不能为空" }, 400);
+        if (title.length > 100) return jsonRes({ error: "公告标题不能超过 100 字" }, 400);
+        if (content.length > 5000) return jsonRes({ error: "公告正文不能超过 5000 字" }, 400);
 
         const id = crypto.randomUUID();
         const createdAt = new Date().toISOString();
         const isPinnedInt = body.is_pinned === false ? 0 : 1;
+        const shouldBroadcast = body.broadcast !== false;
 
         await env.DB.prepare(
           "INSERT INTO announcements (id, title, content, is_pinned, author_id, created_at) VALUES (?, ?, ?, ?, ?, ?)"
         )
           .bind(id, title, content, isPinnedInt, currentUser.id, createdAt)
           .run();
+
+        let notifiedCount = 0;
+        if (shouldBroadcast) {
+          notifiedCount = await broadcastAnnouncementNotification(env.DB, {
+            actorId: currentUser.id,
+            announcementId: id,
+            title,
+            content,
+          });
+        }
 
         return jsonRes({
           id,
@@ -649,20 +705,84 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           author_id: currentUser.id,
           author_name: currentUser.username,
           created_at: createdAt,
+          notified_count: notifiedCount,
         });
       }
 
-      if (segments[1] && method === "PATCH") {
-        const body = await readJsonBody(request);
-        const isPinnedInt = body.is_pinned ? 1 : 0;
-        await env.DB.prepare("UPDATE announcements SET is_pinned = ? WHERE id = ?")
-          .bind(isPinnedInt, segments[1])
-          .run();
-        return jsonRes({ ok: true, is_pinned: Boolean(isPinnedInt) });
+      // 3.2 对已有公告一键再次播报全站通知：POST /api/announcements/:id/broadcast
+      if (segments[1] && segments[2] === "broadcast" && method === "POST") {
+        const ann = await env.DB.prepare(
+          "SELECT id, title, content FROM announcements WHERE id = ?"
+        )
+          .bind(segments[1])
+          .first<{ id: string; title: string; content: string }>();
+        if (!ann) return jsonRes({ error: "公告不存在或已被删除" }, 404);
+
+        const notifiedCount = await broadcastAnnouncementNotification(env.DB, {
+          actorId: currentUser.id,
+          announcementId: ann.id,
+          title: ann.title,
+          content: ann.content,
+        });
+        return jsonRes({ ok: true, notified_count: notifiedCount });
       }
 
-      if (segments[1] && method === "DELETE") {
+      // 3.3 编辑公告（标题/正文/置顶状态，可选同步重新播报）
+      if (segments[1] && !segments[2] && method === "PATCH") {
+        const existing = await env.DB.prepare(
+          "SELECT id, title, content, is_pinned FROM announcements WHERE id = ?"
+        )
+          .bind(segments[1])
+          .first<{ id: string; title: string; content: string; is_pinned: number }>();
+        if (!existing) return jsonRes({ error: "公告不存在" }, 404);
+
+        const body = await readJsonBody(request);
+        const nextTitle =
+          body.title !== undefined ? String(body.title || "").trim() : existing.title;
+        const nextContent =
+          body.content !== undefined ? String(body.content || "").trim() : existing.content;
+        const nextPinnedInt =
+          body.is_pinned !== undefined ? (body.is_pinned ? 1 : 0) : existing.is_pinned;
+
+        if (!nextTitle || !nextContent) {
+          return jsonRes({ error: "公告标题和内容不能为空" }, 400);
+        }
+        if (nextTitle.length > 100) return jsonRes({ error: "公告标题不能超过 100 字" }, 400);
+        if (nextContent.length > 5000) return jsonRes({ error: "公告正文不能超过 5000 字" }, 400);
+
+        await env.DB.prepare(
+          "UPDATE announcements SET title = ?, content = ?, is_pinned = ? WHERE id = ?"
+        )
+          .bind(nextTitle, nextContent, nextPinnedInt, segments[1])
+          .run();
+
+        let notifiedCount = 0;
+        if (body.broadcast === true) {
+          notifiedCount = await broadcastAnnouncementNotification(env.DB, {
+            actorId: currentUser.id,
+            announcementId: existing.id,
+            title: nextTitle,
+            content: nextContent,
+          });
+        }
+
+        return jsonRes({
+          ok: true,
+          id: existing.id,
+          title: nextTitle,
+          content: nextContent,
+          is_pinned: Boolean(nextPinnedInt),
+          notified_count: notifiedCount,
+        });
+      }
+
+      if (segments[1] && !segments[2] && method === "DELETE") {
         await env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(segments[1]).run();
+        await env.DB.prepare(
+          "DELETE FROM notifications WHERE type = 'announcement' AND target_id = ?"
+        )
+          .bind(segments[1])
+          .run();
         return jsonRes({ ok: true });
       }
     }

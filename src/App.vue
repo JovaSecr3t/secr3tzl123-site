@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import AdminConsoleView from "./components/AdminConsoleView.vue";
+import AnnouncementModal from "./components/AnnouncementModal.vue";
 import AppIcon from "./components/AppIcon.vue";
 import ChatView from "./components/ChatView.vue";
 import CommunityModals from "./components/CommunityModals.vue";
@@ -115,11 +116,31 @@ const notes = ref<NoteItem[]>([]);
 const announcements = ref<AnnouncementItem[]>([]);
 const loadingData = ref<boolean>(true);
 
-// 站点公告表单（管理员）
+// 站点公告与全站播报状态
+const editingAnnouncementId = ref<string | null>(null);
 const announcementTitle = ref<string>("");
 const announcementContent = ref<string>("");
 const announcementPinned = ref<boolean>(true);
+const announcementBroadcast = ref<boolean>(true);
 const publishingAnnouncement = ref<boolean>(false);
+const broadcastingAnnouncementId = ref<string | null>(null);
+const readingAnnouncement = ref<AnnouncementItem | null>(null);
+const showAllAnnouncements = ref<boolean>(false);
+const dismissedBroadcastId = ref<string>(
+  sessionStorage.getItem("secr3tzl_dismissed_broadcast") || ""
+);
+
+const topPinnedAnnouncement = computed<AnnouncementItem | null>(() => {
+  const pinned = announcements.value.find((a) => a.is_pinned);
+  if (!pinned) return null;
+  if (dismissedBroadcastId.value === pinned.id) return null;
+  return pinned;
+});
+
+function dismissBroadcastBanner(id: string): void {
+  dismissedBroadcastId.value = id;
+  sessionStorage.setItem("secr3tzl_dismissed_broadcast", id);
+}
 
 // 好友系统状态
 const friendsList = ref<FriendItem[]>([]);
@@ -519,7 +540,14 @@ async function handleClickNotification(item: NotificationItem): Promise<void> {
     unreadNotifCount.value = Math.max(0, unreadNotifCount.value - 1);
     void request(`/api/notifications/${item.id}/read`, { method: "POST" }).catch(() => {});
   }
-  if (item.type === "dm" && item.actor_id) {
+  if (item.type === "announcement" && item.target_id) {
+    const foundAnn = announcements.value.find((a) => a.id === item.target_id);
+    if (foundAnn) {
+      readingAnnouncement.value = foundAnn;
+    } else {
+      showAllAnnouncements.value = true;
+    }
+  } else if (item.type === "dm" && item.actor_id) {
     await openChatWithPeer({
       id: item.actor_id,
       uid: item.actor_uid || 0,
@@ -548,26 +576,105 @@ async function openUserProfile(userKey: string): Promise<void> {
   }
 }
 
+function startEditAnnouncement(ann: AnnouncementItem): void {
+  editingAnnouncementId.value = ann.id;
+  announcementTitle.value = ann.title;
+  announcementContent.value = ann.content;
+  announcementPinned.value = ann.is_pinned;
+  announcementBroadcast.value = false;
+}
+
+function cancelEditAnnouncement(): void {
+  editingAnnouncementId.value = null;
+  announcementTitle.value = "";
+  announcementContent.value = "";
+  announcementPinned.value = true;
+  announcementBroadcast.value = true;
+}
+
 async function handlePublishAnnouncement(): Promise<void> {
   if (!announcementTitle.value.trim() || !announcementContent.value.trim()) return;
   publishingAnnouncement.value = true;
   try {
-    const created = await request<AnnouncementItem>("/api/announcements", {
-      method: "POST",
-      body: JSON.stringify({
-        title: announcementTitle.value.trim(),
-        content: announcementContent.value.trim(),
-        is_pinned: announcementPinned.value,
-      }),
-    });
-    announcements.value = [created, ...announcements.value];
-    announcementTitle.value = "";
-    announcementContent.value = "";
-    showNotice("站点公告已发布");
+    if (editingAnnouncementId.value) {
+      const targetId = editingAnnouncementId.value;
+      const updated = await request<{
+        ok: boolean;
+        id: string;
+        title: string;
+        content: string;
+        is_pinned: boolean;
+        notified_count?: number;
+      }>(`/api/announcements/${targetId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: announcementTitle.value.trim(),
+          content: announcementContent.value.trim(),
+          is_pinned: announcementPinned.value,
+          broadcast: announcementBroadcast.value,
+        }),
+      });
+      announcements.value = announcements.value
+        .map((a) =>
+          a.id === targetId
+            ? { ...a, title: updated.title, content: updated.content, is_pinned: updated.is_pinned }
+            : a
+        )
+        .sort(
+          (a, b) =>
+            Number(b.is_pinned) - Number(a.is_pinned) || b.created_at.localeCompare(a.created_at)
+        );
+      cancelEditAnnouncement();
+      showNotice(
+        updated.notified_count
+          ? `公告已保存，并已同步播报给 ${updated.notified_count} 位用户`
+          : "公告修改已保存"
+      );
+      if (updated.notified_count) void fetchNotifications();
+    } else {
+      const created = await request<AnnouncementItem>("/api/announcements", {
+        method: "POST",
+        body: JSON.stringify({
+          title: announcementTitle.value.trim(),
+          content: announcementContent.value.trim(),
+          is_pinned: announcementPinned.value,
+          broadcast: announcementBroadcast.value,
+        }),
+      });
+      announcements.value = [created, ...announcements.value].sort(
+        (a, b) =>
+          Number(b.is_pinned) - Number(a.is_pinned) || b.created_at.localeCompare(a.created_at)
+      );
+      announcementTitle.value = "";
+      announcementContent.value = "";
+      showNotice(
+        created.notified_count
+          ? `公告已发布，并成功向全站 ${created.notified_count} 位用户播报通知`
+          : "站点公告已发布"
+      );
+      if (created.notified_count) void fetchNotifications();
+    }
   } catch (err: unknown) {
     showNotice(getErrorMessage(err, "发布公告失败"));
   } finally {
     publishingAnnouncement.value = false;
+  }
+}
+
+async function handleBroadcastAnnouncement(ann: AnnouncementItem): Promise<void> {
+  if (!window.confirm(`确定要向全站用户重新播报公告「${ann.title}」吗？`)) return;
+  broadcastingAnnouncementId.value = ann.id;
+  try {
+    const res = await request<{ ok: boolean; notified_count: number }>(
+      `/api/announcements/${ann.id}/broadcast`,
+      { method: "POST" }
+    );
+    showNotice(`已向全站 ${res.notified_count} 位用户播报该公告通知`);
+    void fetchNotifications();
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "全站播报失败"));
+  } finally {
+    broadcastingAnnouncementId.value = null;
   }
 }
 
@@ -593,6 +700,8 @@ async function handleDeleteAnnouncement(id: string): Promise<void> {
   try {
     await request(`/api/announcements/${id}`, { method: "DELETE" });
     announcements.value = announcements.value.filter((a) => a.id !== id);
+    if (editingAnnouncementId.value === id) cancelEditAnnouncement();
+    if (readingAnnouncement.value?.id === id) readingAnnouncement.value = null;
     showNotice("公告已删除");
   } catch (err: unknown) {
     showNotice(getErrorMessage(err, "删除公告失败"));
@@ -652,6 +761,9 @@ function syncRoute(): void {
   showAuthModal.value = false;
   regSuccessInfo.value = null;
   readingPost.value = null;
+  readingAnnouncement.value = null;
+  showAllAnnouncements.value = false;
+  viewingUserProfile.value = null;
   if (isAdminRoute.value) {
     void fetchAdminStatus();
     if (isAdmin.value) {
@@ -1283,10 +1395,13 @@ onUnmounted(() => {
     :restricted-users-count="restrictedUsersCount"
     :public-posts="publicPosts"
     :announcements="announcements"
+    :editing-announcement-id="editingAnnouncementId"
     v-model:announcement-title="announcementTitle"
     v-model:announcement-content="announcementContent"
     v-model:announcement-pinned="announcementPinned"
+    v-model:announcement-broadcast="announcementBroadcast"
     :publishing-announcement="publishingAnnouncement"
+    :broadcasting-announcement-id="broadcastingAnnouncementId"
     :loading-admin="loadingAdmin"
     @toggle-admin-login-pwd="pwdVisible.adminLogin = !pwdVisible.adminLogin"
     @toggle-admin-reg-pwd="pwdVisible.adminReg = !pwdVisible.adminReg"
@@ -1296,6 +1411,10 @@ onUnmounted(() => {
     @refresh-users="fetchAdminUsers"
     @refresh-posts="fetchAllData"
     @publish-announcement="handlePublishAnnouncement"
+    @start-edit-announcement="startEditAnnouncement"
+    @cancel-edit-announcement="cancelEditAnnouncement"
+    @broadcast-announcement="handleBroadcastAnnouncement"
+    @read-announcement="readingAnnouncement = $event"
     @toggle-announcement-pin="handleToggleAnnouncementPin"
     @delete-announcement="handleDeleteAnnouncement"
     @toggle-user-role="handleToggleUserRole"
@@ -1333,6 +1452,37 @@ onUnmounted(() => {
     />
 
     <main class="main-container">
+      <!-- 全站顶部最新置顶公告播报条 -->
+      <div v-if="topPinnedAnnouncement" class="broadcast-banner">
+        <div class="broadcast-banner-left" @click="readingAnnouncement = topPinnedAnnouncement">
+          <span class="broadcast-badge icon-inline">
+            <AppIcon name="megaphone" :size="13" />
+            <span>官方播报</span>
+          </span>
+          <strong class="broadcast-title">{{ topPinnedAnnouncement.title }}</strong>
+          <span class="broadcast-snippet">{{ topPinnedAnnouncement.content }}</span>
+        </div>
+        <div class="row-gap" style="flex-shrink: 0">
+          <button
+            type="button"
+            class="btn-mini icon-inline"
+            @click="readingAnnouncement = topPinnedAnnouncement"
+          >
+            <AppIcon name="eye" :size="12" />
+            <span>查看详情</span>
+          </button>
+          <button
+            type="button"
+            class="modal-close-btn"
+            style="width: 28px; height: 28px"
+            title="暂时收起"
+            @click="dismissBroadcastBanner(topPinnedAnnouncement.id)"
+          >
+            <AppIcon name="x" :size="14" />
+          </button>
+        </div>
+      </div>
+
       <div v-if="isDisabledUser" class="warn-bar icon-inline">
         <AppIcon name="alert-triangle" :size="17" />
         <span>您的账号当前已被管理员禁用，暂无法发布帖子、日常、评论、点赞或修改资料。</span>
@@ -1352,6 +1502,8 @@ onUnmounted(() => {
         @navigate="navigateTab"
         @read-post="readingPost = $event"
         @open-auth="openAuthModal"
+        @read-announcement="readingAnnouncement = $event"
+        @open-all-announcements="showAllAnnouncements = true"
       />
 
       <CommunityView
@@ -1535,5 +1687,14 @@ onUnmounted(() => {
     @remove-friendship="handleRemoveFriendship"
     @open-chat="openChatWithPeer"
     @read-post="readingPost = $event; viewingUserProfile = null"
+  />
+
+  <AnnouncementModal
+    :active-announcement="readingAnnouncement"
+    :show-all-list="showAllAnnouncements"
+    :announcements="announcements"
+    @close="readingAnnouncement = null; showAllAnnouncements = false"
+    @select="readingAnnouncement = $event"
+    @back-to-list="readingAnnouncement = null; showAllAnnouncements = true"
   />
 </template>

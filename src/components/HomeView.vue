@@ -25,6 +25,8 @@ const emit = defineEmits<{
   (e: "navigate", tab: FrontendTab): void;
   (e: "read-post", post: PostItem): void;
   (e: "open-auth", mode: AuthMode): void;
+  (e: "read-announcement", ann: AnnouncementItem): void;
+  (e: "open-all-announcements"): void;
 }>();
 </script>
 
@@ -137,13 +139,27 @@ const emit = defineEmits<{
           <AppIcon name="megaphone" :size="16" />
         </span>
         <div>
-          <h2 class="section-title" style="font-size: 16.5px">站点公告</h2>
-          <p class="section-sub" style="margin-top: 0">管理员发布的最新通知与社区动态</p>
+          <h2 class="section-title" style="font-size: 16.5px">站点公告与更新内容</h2>
+          <p class="section-sub" style="margin-top: 0">管理员发布的最新播报、版本更新与社区动态</p>
         </div>
       </div>
+      <button
+        type="button"
+        class="link-btn icon-inline"
+        @click="emit('open-all-announcements')"
+      >
+        <span>查看全部 ({{ announcements.length }})</span>
+        <AppIcon name="arrow-right" :size="14" />
+      </button>
     </div>
     <div class="feed-list" style="gap: 10px">
-      <div v-for="ann in announcements.slice(0, 3)" :key="ann.id" class="moment-card" style="padding: 14px 16px">
+      <button
+        v-for="ann in announcements.slice(0, 3)"
+        :key="ann.id"
+        type="button"
+        class="moment-card announcement-item-btn"
+        @click="emit('read-announcement', ann)"
+      >
         <div class="card-meta">
           <div class="row-gap" style="gap: 8px">
             <span v-if="ann.is_pinned" class="vis-badge public icon-inline">
@@ -154,8 +170,8 @@ const emit = defineEmits<{
           </div>
           <span>{{ ann.author_name }} · {{ formatTime(ann.created_at) }}</span>
         </div>
-        <p class="card-text" style="font-size: 14px">{{ ann.content }}</p>
-      </div>
+        <p class="blog-excerpt" style="margin-top: 2px">{{ ann.content }}</p>
+      </button>
     </div>
   </section>
 

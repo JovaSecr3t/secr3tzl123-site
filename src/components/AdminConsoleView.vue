@@ -46,14 +46,17 @@ const props = defineProps<{
   restrictedUsersCount: number;
   publicPosts: PostItem[];
   announcements: AnnouncementItem[];
+  editingAnnouncementId: string | null;
   announcementTitle: string;
   announcementContent: string;
   announcementPinned: boolean;
+  announcementBroadcast: boolean;
   publishingAnnouncement: boolean;
+  broadcastingAnnouncementId: string | null;
   loadingAdmin: boolean;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   (e: "update:adminSubTab", tab: AdminSubTab): void;
   (e: "update:adminUserQuery", q: string): void;
   (e: "update:adminStatusFilter", f: "all" | UserStatus): void;
@@ -65,6 +68,7 @@ defineEmits<{
   (e: "update:announcementTitle", v: string): void;
   (e: "update:announcementContent", v: string): void;
   (e: "update:announcementPinned", v: boolean): void;
+  (e: "update:announcementBroadcast", v: boolean): void;
   (e: "toggle-admin-login-pwd"): void;
   (e: "toggle-admin-reg-pwd"): void;
   (e: "toggle-admin-reg-confirm-pwd"): void;
@@ -73,6 +77,10 @@ defineEmits<{
   (e: "refresh-users"): void;
   (e: "refresh-posts"): void;
   (e: "publish-announcement"): void;
+  (e: "start-edit-announcement", ann: AnnouncementItem): void;
+  (e: "cancel-edit-announcement"): void;
+  (e: "broadcast-announcement", ann: AnnouncementItem): void;
+  (e: "read-announcement", ann: AnnouncementItem): void;
   (e: "toggle-announcement-pin", ann: AnnouncementItem): void;
   (e: "delete-announcement", id: string): void;
   (e: "toggle-user-role", user: AdminUserItem): void;
@@ -84,6 +92,13 @@ defineEmits<{
   (e: "go-home"): void;
   (e: "logout"): void;
 }>();
+
+const ANNOUNCEMENT_PRESETS = ["更新内容", "重要公告", "系统维护", "社区活动"] as const;
+
+function applyAnnouncementTag(tag: string): void {
+  const clean = props.announcementTitle.replace(/^【[^】]{1,12}】\s*/, "");
+  emit("update:announcementTitle", `【${tag}】${clean}`);
+}
 
 const adminCount = computed(
   () => props.adminUsers.filter((u) => u.role === "admin").length
@@ -166,7 +181,7 @@ const bannedUsersCount = computed(
         >
           <span class="console-nav-left">
             <AppIcon name="megaphone" :size="17" />
-            <span>站点公告管理</span>
+            <span>公告与全站播报</span>
           </span>
           <span class="console-nav-count">{{ announcements.length }}</span>
         </button>
@@ -220,6 +235,8 @@ const bannedUsersCount = computed(
                 ? "权限不足"
                 : adminSubTab === "users"
                 ? "用户、UID 与账号风控"
+                : adminSubTab === "announcements"
+                ? "站点公告与全站通知播报"
                 : "社区公开内容审核"
             }}
           </h1>
@@ -688,12 +705,14 @@ const bannedUsersCount = computed(
           </div>
         </div>
 
-        <!-- 子面板 C：站点公告管理 -->
+        <!-- 子面板 C：站点公告与全站通知播报 -->
         <div v-if="adminSubTab === 'announcements'" class="console-panel">
           <div class="section-header">
             <div>
-              <h3 class="section-title">站点公告发布与管理</h3>
-              <p class="section-sub">发布的公告将自动展示在社区首页顶部，支持置顶与删除</p>
+              <h3 class="section-title">站点公告发布与全站播报</h3>
+              <p class="section-sub">
+                发布版本更新内容、系统维护或社区通知；开启「全站播报」将同步向所有正常用户推送站内红点提醒
+              </p>
             </div>
             <button type="button" class="btn-mini icon-inline" @click="$emit('refresh-posts')">
               <AppIcon name="refresh" :size="13" />
@@ -702,52 +721,136 @@ const bannedUsersCount = computed(
           </div>
 
           <form class="composer-form" @submit.prevent="$emit('publish-announcement')">
+            <div v-if="editingAnnouncementId" class="replying-bar">
+              <span class="icon-inline">
+                <AppIcon name="edit" :size="14" />
+                <span>正在编辑已有公告</span>
+              </span>
+              <button
+                type="button"
+                class="btn-mini"
+                @click="$emit('cancel-edit-announcement')"
+              >
+                取消编辑
+              </button>
+            </div>
+
+            <div class="mood-bar" style="justify-content: flex-start">
+              <span class="card-meta">快捷分类：</span>
+              <div class="mood-pills">
+                <button
+                  v-for="tag in ANNOUNCEMENT_PRESETS"
+                  :key="tag"
+                  type="button"
+                  class="mood-pill"
+                  :class="{ active: announcementTitle.startsWith(`【${tag}】`) }"
+                  @click="applyAnnouncementTag(tag)"
+                >
+                  {{ tag }}
+                </button>
+              </div>
+            </div>
+
             <input
               :value="announcementTitle"
               type="text"
+              maxlength="100"
               class="field-input"
-              placeholder="公告标题..."
+              placeholder="公告标题（例如：【更新内容】新增好友私聊与界面焕新）..."
               @input="$emit('update:announcementTitle', ($event.target as HTMLInputElement).value)"
             />
             <textarea
               :value="announcementContent"
+              maxlength="5000"
               class="field-textarea"
-              placeholder="输入公告正文内容..."
+              style="min-height: 130px"
+              placeholder="输入详细更新内容、维护时间或通知正文（支持多行换行排版）..."
               @input="$emit('update:announcementContent', ($event.target as HTMLTextAreaElement).value)"
             />
             <div class="mood-bar">
-              <button
-                type="button"
-                class="btn-mini icon-inline"
-                @click="$emit('update:announcementPinned', !announcementPinned)"
-              >
-                <AppIcon name="pin" :size="13" />
-                <span>{{ announcementPinned ? "置顶展示" : "普通展示" }}</span>
-              </button>
+              <div class="row-gap">
+                <button
+                  type="button"
+                  class="mood-pill icon-inline"
+                  :class="{ active: announcementPinned }"
+                  @click="$emit('update:announcementPinned', !announcementPinned)"
+                >
+                  <AppIcon name="pin" :size="13" />
+                  <span>{{ announcementPinned ? "已开启：置顶横幅展示" : "普通展示" }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="mood-pill icon-inline"
+                  :class="{ active: announcementBroadcast }"
+                  @click="$emit('update:announcementBroadcast', !announcementBroadcast)"
+                >
+                  <AppIcon name="bell" :size="13" />
+                  <span>{{
+                    announcementBroadcast ? "已开启：同步播报通知给全站用户" : "仅发布公告（不推通知）"
+                  }}</span>
+                </button>
+              </div>
               <button
                 type="submit"
                 class="btn-primary icon-inline"
                 :disabled="publishingAnnouncement || !announcementTitle.trim() || !announcementContent.trim()"
               >
                 <AppIcon name="megaphone" :size="14" />
-                <span>{{ publishingAnnouncement ? "发布中..." : "发布公告" }}</span>
+                <span>{{
+                  publishingAnnouncement
+                    ? "提交中..."
+                    : editingAnnouncementId
+                    ? announcementBroadcast
+                      ? "保存并播报全站"
+                      : "保存修改"
+                    : announcementBroadcast
+                    ? "发布并播报全站"
+                    : "仅发布公告"
+                }}</span>
               </button>
             </div>
           </form>
 
-          <div v-if="announcements.length === 0" class="empty-state">暂无站点公告</div>
+          <div v-if="announcements.length === 0" class="empty-state">
+            暂无站点公告，在上方发布第一条更新内容或全站播报吧~
+          </div>
           <div v-else class="feed-list">
             <div v-for="ann in announcements" :key="ann.id" class="moment-card">
               <div class="card-meta">
                 <div class="row-gap">
                   <span v-if="ann.is_pinned" class="vis-badge public icon-inline">
                     <AppIcon name="pin" :size="11" />
-                    <span>已置顶</span>
+                    <span>置顶播报</span>
                   </span>
                   <strong style="font-size: 15px; color: var(--text-main)">{{ ann.title }}</strong>
                 </div>
                 <div class="row-gap">
-                  <span>{{ formatTime(ann.created_at) }}</span>
+                  <span>{{ ann.author_name }} · {{ formatTime(ann.created_at) }}</span>
+                  <button
+                    type="button"
+                    class="btn-mini icon-inline"
+                    @click="$emit('read-announcement', ann)"
+                  >
+                    <AppIcon name="eye" :size="12" />
+                    <span>预览</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-ok-sm icon-inline"
+                    :disabled="broadcastingAnnouncementId === ann.id"
+                    @click="$emit('broadcast-announcement', ann)"
+                  >
+                    <AppIcon name="bell" :size="12" />
+                    <span>{{ broadcastingAnnouncementId === ann.id ? "播报中..." : "播报全站" }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-mini icon-inline"
+                    @click="$emit('start-edit-announcement', ann)"
+                  >
+                    <AppIcon name="edit" :size="12" />
+                    <span>编辑</span>
+                  </button>
                   <button
                     type="button"
                     class="btn-mini icon-inline"
@@ -766,7 +869,7 @@ const bannedUsersCount = computed(
                   </button>
                 </div>
               </div>
-              <p class="card-text">{{ ann.content }}</p>
+              <p class="card-text" style="font-size: 14px">{{ ann.content }}</p>
             </div>
           </div>
         </div>

@@ -174,6 +174,7 @@ export interface AnnouncementItem {
   author_id: string;
   author_name: string;
   created_at: string;
+  notified_count?: number;
 }
 
 export interface NotificationItem {
@@ -182,7 +183,14 @@ export interface NotificationItem {
   actor_id: string;
   actor_name: string;
   actor_uid: number | null;
-  type: "like_post" | "like_comment" | "comment_post" | "reply_comment" | "dm" | string;
+  type:
+    | "like_post"
+    | "like_comment"
+    | "comment_post"
+    | "reply_comment"
+    | "dm"
+    | "announcement"
+    | string;
   target_id: string | null;
   preview: string;
   is_read: boolean;

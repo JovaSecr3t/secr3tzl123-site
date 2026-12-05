@@ -17,7 +17,10 @@ const emit = defineEmits<{
   (e: "click-item", item: NotificationItem): void;
 }>();
 
-function getTypeMeta(type: string): { label: string; icon: "heart" | "message-circle" | "reply" | "bell" } {
+function getTypeMeta(
+  type: string
+): { label: string; icon: "heart" | "message-circle" | "reply" | "bell" | "megaphone"; isOfficial?: boolean } {
+  if (type === "announcement") return { label: "官方播报", icon: "megaphone", isOfficial: true };
   if (type === "like_post" || type === "like_comment") return { label: "点赞提醒", icon: "heart" };
   if (type === "reply_comment") return { label: "回复提醒", icon: "reply" };
   if (type === "dm") return { label: "私聊消息", icon: "message-circle" };
@@ -69,13 +72,23 @@ function getTypeMeta(type: string): { label: string; icon: "heart" | "message-ci
         :class="{ unread: !item.is_read }"
         @click="emit('click-item', item)"
       >
-        <span class="notif-icon" :class="{ unread: !item.is_read }">
+        <span
+          class="notif-icon"
+          :class="{ unread: !item.is_read, official: getTypeMeta(item.type).isOfficial }"
+        >
           <AppIcon :name="getTypeMeta(item.type).icon" :size="16" />
         </span>
         <div class="notif-body">
           <div class="card-meta">
             <span class="row-gap" style="gap: 6px">
-              <strong style="color: var(--text-main)">{{ getTypeMeta(item.type).label }}</strong>
+              <span
+                v-if="getTypeMeta(item.type).isOfficial"
+                class="vis-badge public"
+                style="padding: 1px 8px; font-size: 11px"
+              >
+                官方播报
+              </span>
+              <strong v-else style="color: var(--text-main)">{{ getTypeMeta(item.type).label }}</strong>
               <span v-if="!item.is_read" class="unread-dot" />
             </span>
             <span>{{ formatTime(item.created_at) }}</span>
