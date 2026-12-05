@@ -1,131 +1,43 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import AdminConsoleView from "./components/AdminConsoleView.vue";
 import AppIcon from "./components/AppIcon.vue";
-import TurnstileWidget from "./components/TurnstileWidget.vue";
-
-type ThemeMode = "dark" | "light";
-type PaletteKey = "ocean" | "violet" | "emerald" | "sunset" | "rose";
-type FrontendTab = "home" | "community" | "moments" | "private_space" | "profile";
-type AdminSubTab = "users" | "posts";
-type AuthMode = "login" | "register";
-type UserRole = "admin" | "user";
-type UserStatus = "active" | "disabled" | "banned";
-
-interface PaletteOption {
-  key: PaletteKey;
-  label: string;
-  color: string;
-}
-
-interface AuthSessionResponse {
-  id: string | null;
-  uid: number | null;
-  personal_id?: string | null;
-  personal_id_changed?: boolean;
-  username: string | null;
-  email: string | null;
-  role: UserRole;
-  status: UserStatus;
-  token?: string;
-}
-
-interface AdminUserItem {
-  id: string;
-  uid: number;
-  personal_id: string;
-  username: string;
-  email: string | null;
-  role: UserRole;
-  status: UserStatus;
-  created_at: string;
-}
-
-interface PostItem {
-  id: string;
-  title: string;
-  content: string;
-  is_public: boolean;
-  author_email: string;
-  author_uid: number | null;
-  author_name: string;
-  like_count: number;
-  comment_count: number;
-  liked_by_me: boolean;
-  is_mine: boolean;
-  created_at: string;
-}
-
-interface CommentItem {
-  id: string;
-  post_id: string;
-  parent_id: string | null;
-  reply_to_name: string | null;
-  user_id: string;
-  content: string;
-  created_at: string;
-  author_uid: number | null;
-  author_name: string;
-  like_count: number;
-  liked_by_me: boolean;
-  is_mine: boolean;
-}
-
-interface CommentNode extends CommentItem {
-  replies: CommentItem[];
-}
-
-interface NoteItem {
-  id: string;
-  content: string;
-  mood: string;
-  is_public: boolean;
-  author_email: string;
-  author_uid: number | null;
-  author_name: string;
-  is_mine: boolean;
-  created_at: string;
-}
-
-interface RegSuccessInfo {
-  uid: number | null;
-  id: string;
-  username: string;
-}
-
-interface ReplyTarget {
-  parentId: string;
-  replyToName: string;
-}
-
-interface PwdChecks {
-  len: boolean;
-  upper: boolean;
-  digit: boolean;
-}
-
-interface ApiErrorPayload {
-  error?: string;
-  banned?: boolean;
-}
-
-interface TurnstileConfigResponse {
-  enabled: boolean;
-  siteKey: string;
-}
-
-interface TurnstileWidgetHandle {
-  reset: () => void;
-}
-
-const MOODS = ["日常", "记录", "碎碎念", "推荐"] as const;
-const TOKEN_KEY = "secr3tzl_d1_token";
-const PALETTES: PaletteOption[] = [
-  { key: "ocean", label: "深海蓝", color: "#3b82f6" },
-  { key: "violet", label: "星云紫", color: "#8b5cf6" },
-  { key: "emerald", label: "森语绿", color: "#10b981" },
-  { key: "sunset", label: "暖阳橙", color: "#f97316" },
-  { key: "rose", label: "绯樱粉", color: "#ec4899" },
-];
+import CommunityModals from "./components/CommunityModals.vue";
+import CommunityView from "./components/CommunityView.vue";
+import HomeView from "./components/HomeView.vue";
+import MomentsView from "./components/MomentsView.vue";
+import NavHeader from "./components/NavHeader.vue";
+import PrivateSpaceView from "./components/PrivateSpaceView.vue";
+import ProfileView from "./components/ProfileView.vue";
+import ToastBanner from "./components/ToastBanner.vue";
+import {
+  MOODS,
+  PALETTES,
+  TOKEN_KEY,
+  type AdminSubTab,
+  type AdminUserItem,
+  type AuthMode,
+  type AuthSessionResponse,
+  type CommentItem,
+  type CommentNode,
+  type FrontendTab,
+  type NoteItem,
+  type PaletteKey,
+  type PostItem,
+  type PwdChecks,
+  type RegSuccessInfo,
+  type ReplyTarget,
+  type ThemeMode,
+  type UserRole,
+  type UserStatus,
+} from "./types/community";
+import {
+  apiFetch,
+  checkPwdError,
+  copyText,
+  getErrorMessage,
+  getPwdChecks,
+} from "./utils/community";
 
 const activeTab = ref<FrontendTab>("home");
 const isAdminRoute = ref<boolean>(window.location.pathname.replace(/\/+$/, "") === "/admin");
@@ -179,16 +91,6 @@ const adminRegConfirm = ref<string>("");
 const adminUsers = ref<AdminUserItem[]>([]);
 const adminTotalUsers = ref<number>(0);
 const loadingAdmin = ref<boolean>(false);
-
-// Cloudflare Turnstile 人机验证状态
-const turnstileEnabled = ref<boolean>(false);
-const turnstileSiteKey = ref<string>("");
-const frontTurnstileToken = ref<string>("");
-const adminLoginTurnstileToken = ref<string>("");
-const adminRegTurnstileToken = ref<string>("");
-const frontTurnstileRef = ref<TurnstileWidgetHandle | null>(null);
-const adminLoginTurnstileRef = ref<TurnstileWidgetHandle | null>(null);
-const adminRegTurnstileRef = ref<TurnstileWidgetHandle | null>(null);
 
 // 用户中心与数据状态
 const profileNameInput = ref<string>("");
@@ -278,65 +180,39 @@ const commentTree = computed<CommentNode[]>(() => {
   return roots;
 });
 
-function getErrorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
-
-function getPwdChecks(pwd: string): PwdChecks {
-  return { len: pwd.length >= 8, upper: /[A-Z]/.test(pwd), digit: /\d/.test(pwd) };
-}
-
-function checkPwdError(pwd: string, confirm: string): string {
-  const c = getPwdChecks(pwd);
-  if (!c.len) return "密码长度至少需要 8 位";
-  if (!c.upper) return "密码必须包含至少 1 个大写字母";
-  if (!c.digit) return "密码必须包含至少 1 个数字";
-  if (pwd !== confirm) return "两次输入的密码不一致";
-  return "";
-}
-
 const regPwdChecks = computed<PwdChecks>(() => getPwdChecks(passwordInput.value));
 const adminPwdChecks = computed<PwdChecks>(() => getPwdChecks(adminRegPassword.value));
 
+let toastTimer: number | null = null;
 function showNotice(msg: string): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
   toastMsg.value = msg;
-  window.setTimeout(() => {
+  toastTimer = window.setTimeout(() => {
     if (toastMsg.value === msg) toastMsg.value = "";
+    toastTimer = null;
   }, 3500);
 }
 
-function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return iso;
+function dismissToast(): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
   }
+  toastMsg.value = "";
 }
 
-function getInitials(text: string | null | undefined): string {
-  return String(text || "U").slice(0, 2).toUpperCase();
+function handleCopy(val: string | number | null, label: string): void {
+  void copyText(val, label, showNotice);
 }
 
-function getStatusLabel(status: UserStatus): string {
-  if (status === "banned") return "已封号";
-  if (status === "disabled") return "已禁用";
-  return "正常";
-}
-
-async function copyText(val: string | number | null, label: string): Promise<void> {
-  const str = String(val ?? "");
-  try {
-    await navigator.clipboard.writeText(str);
-    showNotice(`已复制${label}：${str}`);
-  } catch {
-    showNotice(`${label}：${str}`);
-  }
+function resetCommentsState(): void {
+  openCommentPostId.value = null;
+  postComments.value = [];
+  replyTarget.value = null;
+  commentInput.value = "";
 }
 
 function applyUserSession(res: AuthSessionResponse): void {
@@ -365,33 +241,22 @@ function clearUserSession(): void {
   userStatus.value = "active";
   profileNameInput.value = "";
   profileIdInput.value = "";
+  resetCommentsState();
+  if (activeTab.value === "private_space" || activeTab.value === "profile") {
+    activeTab.value = "home";
+  }
 }
 
-async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem(TOKEN_KEY);
-  const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-
-  const res = await fetch(path, { ...init, headers });
-  const data = (await res.json().catch(() => ({}))) as T & ApiErrorPayload;
-  if (!res.ok) {
-    if (data.banned) {
-      clearUserSession();
-    }
-    throw new Error(data.error || `请求失败 (${res.status})`);
-  }
-  return data;
+function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return apiFetch<T>(path, init, { onBanned: clearUserSession });
 }
 
 async function fetchAllData(): Promise<void> {
   loadingData.value = true;
   try {
     const [postsData, notesData] = await Promise.all([
-      apiFetch<PostItem[]>("/api/posts"),
-      apiFetch<NoteItem[]>("/api/notes"),
+      request<PostItem[]>("/api/posts"),
+      request<NoteItem[]>("/api/notes"),
     ]);
     posts.value = postsData;
     notes.value = notesData;
@@ -408,7 +273,7 @@ async function checkSession(): Promise<void> {
     return;
   }
   try {
-    const res = await apiFetch<AuthSessionResponse>("/api/auth/me");
+    const res = await request<AuthSessionResponse>("/api/auth/me");
     if (res.id) applyUserSession(res);
     else clearUserSession();
   } catch (err: unknown) {
@@ -417,23 +282,10 @@ async function checkSession(): Promise<void> {
   }
 }
 
-async function fetchTurnstileConfig(): Promise<void> {
-  try {
-    const res = await fetch("/api/auth/turnstile-config");
-    if (!res.ok) return;
-    const data = (await res.json()) as TurnstileConfigResponse;
-    turnstileEnabled.value = Boolean(data.enabled && data.siteKey);
-    turnstileSiteKey.value = data.siteKey || "";
-  } catch {
-    turnstileEnabled.value = false;
-    turnstileSiteKey.value = "";
-  }
-}
-
 async function fetchAdminStatus(): Promise<void> {
   checkingAdminStatus.value = true;
   try {
-    const res = await apiFetch<{ hasAdmin: boolean }>("/api/admin/status");
+    const res = await request<{ hasAdmin: boolean }>("/api/admin/status");
     hasAdminAccount.value = Boolean(res.hasAdmin);
   } catch {
     hasAdminAccount.value = true;
@@ -446,7 +298,7 @@ async function fetchAdminUsers(): Promise<void> {
   if (!isAdmin.value) return;
   loadingAdmin.value = true;
   try {
-    const res = await apiFetch<{ total: number; users: AdminUserItem[] }>("/api/admin/users");
+    const res = await request<{ total: number; users: AdminUserItem[] }>("/api/admin/users");
     adminTotalUsers.value = res.total || 0;
     adminUsers.value = res.users || [];
   } catch (err: unknown) {
@@ -459,9 +311,16 @@ async function fetchAdminUsers(): Promise<void> {
 function syncRoute(): void {
   isAdminRoute.value = window.location.pathname.replace(/\/+$/, "") === "/admin";
   authMsg.value = "";
+  showPostModal.value = false;
+  showAuthModal.value = false;
+  regSuccessInfo.value = null;
+  readingPost.value = null;
   if (isAdminRoute.value) {
     void fetchAdminStatus();
-    if (isAdmin.value) void fetchAdminUsers();
+    if (isAdmin.value) {
+      void fetchAdminUsers();
+      void fetchAllData();
+    }
   }
 }
 
@@ -482,16 +341,39 @@ function setPalette(key: PaletteKey): void {
   localStorage.setItem("secr3tzl_palette", key);
 }
 
+function openProfileTab(): void {
+  profileNameInput.value = displayCurrentUser.value;
+  profileIdInput.value = userPersonalId.value;
+  activeTab.value = "profile";
+}
+
+function navigateTab(tab: FrontendTab): void {
+  if (tab === "profile") {
+    openProfileTab();
+    return;
+  }
+  activeTab.value = tab;
+}
+
 function openAuthModal(mode: AuthMode = "login"): void {
   authMode.value = mode;
   authMsg.value = "";
   regSuccessInfo.value = null;
   passwordInput.value = "";
   confirmPasswordInput.value = "";
-  frontTurnstileToken.value = "";
   pwdVisible.value.front = false;
   pwdVisible.value.frontConfirm = false;
   showAuthModal.value = true;
+}
+
+function closeAuthModal(): void {
+  showAuthModal.value = false;
+  regSuccessInfo.value = null;
+}
+
+function finishRegSuccess(): void {
+  showAuthModal.value = false;
+  regSuccessInfo.value = null;
 }
 
 function switchAuthMode(mode: AuthMode): void {
@@ -499,10 +381,8 @@ function switchAuthMode(mode: AuthMode): void {
   authMsg.value = "";
   passwordInput.value = "";
   confirmPasswordInput.value = "";
-  frontTurnstileToken.value = "";
   pwdVisible.value.front = false;
   pwdVisible.value.frontConfirm = false;
-  frontTurnstileRef.value?.reset();
 }
 
 function openPostModal(defaultPublic = true): void {
@@ -542,11 +422,6 @@ async function handleFrontendAuth(): Promise<void> {
     }
   }
 
-  if (turnstileEnabled.value && !frontTurnstileToken.value) {
-    authMsg.value = "请先勾选完成 Cloudflare 人机安全验证";
-    return;
-  }
-
   authBusy.value = true;
   try {
     const endpoint = isLogin ? "/api/auth/login" : "/api/auth/register";
@@ -554,23 +429,20 @@ async function handleFrontendAuth(): Promise<void> {
       ? {
           account: accountInput.value.trim(),
           password: passwordInput.value,
-          turnstileToken: frontTurnstileToken.value || undefined,
         }
       : {
           username: usernameInput.value.trim(),
           email: emailInput.value.trim() || undefined,
           password: passwordInput.value,
-          turnstileToken: frontTurnstileToken.value || undefined,
         };
 
-    const res = await apiFetch<AuthSessionResponse>(endpoint, {
+    const res = await request<AuthSessionResponse>(endpoint, {
       method: "POST",
       body: JSON.stringify(payload),
     });
     applyUserSession(res);
     passwordInput.value = "";
     confirmPasswordInput.value = "";
-    frontTurnstileToken.value = "";
     await fetchAllData();
 
     if (isLogin) {
@@ -589,7 +461,6 @@ async function handleFrontendAuth(): Promise<void> {
     }
   } catch (err: unknown) {
     authMsg.value = getErrorMessage(err, "操作失败，请检查输入信息");
-    frontTurnstileRef.value?.reset();
   } finally {
     authBusy.value = false;
   }
@@ -602,23 +473,17 @@ async function handleAdminLogin(): Promise<void> {
     authMsg.value = "请输入管理员 UID、个人 ID、用户名或邮箱，以及密码";
     return;
   }
-  if (turnstileEnabled.value && !adminLoginTurnstileToken.value) {
-    authMsg.value = "请先勾选完成 Cloudflare 人机安全验证";
-    return;
-  }
   authBusy.value = true;
   try {
-    const res = await apiFetch<AuthSessionResponse>("/api/auth/login", {
+    const res = await request<AuthSessionResponse>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({
         account: adminLoginAccount.value.trim(),
         password: adminLoginPassword.value,
-        turnstileToken: adminLoginTurnstileToken.value || undefined,
       }),
     });
     applyUserSession(res);
     adminLoginPassword.value = "";
-    adminLoginTurnstileToken.value = "";
     await fetchAllData();
     if (res.role === "admin" && res.status === "active") {
       showNotice(`欢迎进入控制台，${res.username}（UID: #${res.uid}）`);
@@ -630,7 +495,6 @@ async function handleAdminLogin(): Promise<void> {
     }
   } catch (err: unknown) {
     authMsg.value = getErrorMessage(err, "登录失败");
-    adminLoginTurnstileRef.value?.reset();
   } finally {
     authBusy.value = false;
   }
@@ -644,30 +508,23 @@ async function handleAdminRegister(): Promise<void> {
     authMsg.value = pwdErr;
     return;
   }
-  if (turnstileEnabled.value && !adminRegTurnstileToken.value) {
-    authMsg.value = "请先勾选完成 Cloudflare 人机安全验证";
-    return;
-  }
   authBusy.value = true;
   try {
-    const res = await apiFetch<AuthSessionResponse>("/api/admin/register", {
+    const res = await request<AuthSessionResponse>("/api/admin/register", {
       method: "POST",
       body: JSON.stringify({
         email: adminRegEmail.value.trim() || undefined,
         password: adminRegPassword.value,
-        turnstileToken: adminRegTurnstileToken.value || undefined,
       }),
     });
     applyUserSession(res);
     hasAdminAccount.value = true;
     adminRegPassword.value = "";
     adminRegConfirm.value = "";
-    adminRegTurnstileToken.value = "";
     showNotice("默认管理员 admin（UID: #10000）创建成功！");
     await Promise.all([fetchAllData(), fetchAdminUsers()]);
   } catch (err: unknown) {
     authMsg.value = getErrorMessage(err, "注册失败");
-    adminRegTurnstileRef.value?.reset();
   } finally {
     authBusy.value = false;
   }
@@ -675,21 +532,20 @@ async function handleAdminRegister(): Promise<void> {
 
 async function handleLogout(): Promise<void> {
   clearUserSession();
-  openCommentPostId.value = null;
-  postComments.value = [];
-  replyTarget.value = null;
-  if (activeTab.value === "private_space" || activeTab.value === "profile") {
-    activeTab.value = "home";
-  }
+  adminUsers.value = [];
+  adminTotalUsers.value = 0;
   showNotice("已退出登录");
   await fetchAllData();
+  if (isAdminRoute.value) {
+    await fetchAdminStatus();
+  }
 }
 
 async function handlePublishPost(): Promise<void> {
   if (!postTitle.value.trim() || !postContent.value.trim()) return;
   publishingPost.value = true;
   try {
-    const created = await apiFetch<PostItem>("/api/posts", {
+    const created = await request<PostItem>("/api/posts", {
       method: "POST",
       body: JSON.stringify({
         title: postTitle.value.trim(),
@@ -713,7 +569,7 @@ async function handlePublishPost(): Promise<void> {
 async function handleTogglePostVisibility(post: PostItem): Promise<void> {
   const nextPublic = !post.is_public;
   try {
-    await apiFetch<{ ok: boolean; is_public: boolean }>(`/api/posts/${post.id}`, {
+    await request<{ ok: boolean; is_public: boolean }>(`/api/posts/${post.id}`, {
       method: "PATCH",
       body: JSON.stringify({ is_public: nextPublic }),
     });
@@ -729,13 +585,11 @@ async function handleTogglePostVisibility(post: PostItem): Promise<void> {
 
 async function handleDeletePost(id: string): Promise<void> {
   try {
-    await apiFetch<{ ok: boolean }>(`/api/posts/${id}`, { method: "DELETE" });
+    await request<{ ok: boolean }>(`/api/posts/${id}`, { method: "DELETE" });
     posts.value = posts.value.filter((p) => p.id !== id);
     if (readingPost.value?.id === id) readingPost.value = null;
     if (openCommentPostId.value === id) {
-      openCommentPostId.value = null;
-      postComments.value = [];
-      replyTarget.value = null;
+      resetCommentsState();
     }
     showNotice("已删除帖子");
   } catch (err: unknown) {
@@ -751,7 +605,7 @@ async function handleToggleLike(post: PostItem): Promise<void> {
     return;
   }
   try {
-    const res = await apiFetch<{ liked: boolean; like_count: number }>(
+    const res = await request<{ liked: boolean; like_count: number }>(
       `/api/posts/${post.id}/like`,
       { method: "POST" }
     );
@@ -765,9 +619,7 @@ async function handleToggleLike(post: PostItem): Promise<void> {
 // 展开评论面板
 async function toggleCommentsPanel(postId: string): Promise<void> {
   if (openCommentPostId.value === postId) {
-    openCommentPostId.value = null;
-    postComments.value = [];
-    replyTarget.value = null;
+    resetCommentsState();
     return;
   }
   openCommentPostId.value = postId;
@@ -775,7 +627,7 @@ async function toggleCommentsPanel(postId: string): Promise<void> {
   replyTarget.value = null;
   loadingComments.value = true;
   try {
-    postComments.value = await apiFetch<CommentItem[]>(`/api/posts/${postId}/comments`);
+    postComments.value = await request<CommentItem[]>(`/api/posts/${postId}/comments`);
   } catch (err: unknown) {
     showNotice(getErrorMessage(err, "加载评论失败"));
   } finally {
@@ -813,7 +665,7 @@ async function handleSubmitComment(post: PostItem): Promise<void> {
       payload.parent_id = replyTarget.value.parentId;
       payload.reply_to_name = replyTarget.value.replyToName;
     }
-    const created = await apiFetch<CommentItem>(`/api/posts/${post.id}/comments`, {
+    const created = await request<CommentItem>(`/api/posts/${post.id}/comments`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -836,7 +688,7 @@ async function handleToggleCommentLike(post: PostItem, commentId: string): Promi
     return;
   }
   try {
-    const res = await apiFetch<{ liked: boolean; like_count: number }>(
+    const res = await request<{ liked: boolean; like_count: number }>(
       `/api/posts/${post.id}/comments/${commentId}/like`,
       { method: "POST" }
     );
@@ -853,7 +705,7 @@ async function handleToggleCommentLike(post: PostItem, commentId: string): Promi
 // 删除评论
 async function handleDeleteComment(post: PostItem, commentId: string): Promise<void> {
   try {
-    const res = await apiFetch<{ ok: boolean; comment_count: number }>(
+    const res = await request<{ ok: boolean; comment_count: number }>(
       `/api/posts/${post.id}/comments/${commentId}`,
       { method: "DELETE" }
     );
@@ -875,7 +727,7 @@ async function handlePublishNote(): Promise<void> {
   if (!noteContent.value.trim()) return;
   publishingNote.value = true;
   try {
-    const created = await apiFetch<NoteItem>("/api/notes", {
+    const created = await request<NoteItem>("/api/notes", {
       method: "POST",
       body: JSON.stringify({
         content: noteContent.value.trim(),
@@ -896,7 +748,7 @@ async function handlePublishNote(): Promise<void> {
 async function handleToggleNoteVisibility(note: NoteItem): Promise<void> {
   const nextPublic = !note.is_public;
   try {
-    await apiFetch<{ ok: boolean; is_public: boolean }>(`/api/notes/${note.id}`, {
+    await request<{ ok: boolean; is_public: boolean }>(`/api/notes/${note.id}`, {
       method: "PATCH",
       body: JSON.stringify({ is_public: nextPublic }),
     });
@@ -909,7 +761,7 @@ async function handleToggleNoteVisibility(note: NoteItem): Promise<void> {
 
 async function handleDeleteNote(id: string): Promise<void> {
   try {
-    await apiFetch<{ ok: boolean }>(`/api/notes/${id}`, { method: "DELETE" });
+    await request<{ ok: boolean }>(`/api/notes/${id}`, { method: "DELETE" });
     notes.value = notes.value.filter((n) => n.id !== id);
     showNotice("已删除日常");
   } catch (err: unknown) {
@@ -925,7 +777,7 @@ async function handleUpdateUsername(): Promise<void> {
   }
   savingProfile.value = true;
   try {
-    const res = await apiFetch<{ ok: boolean; username: string }>("/api/user/profile", {
+    const res = await request<{ ok: boolean; username: string }>("/api/user/profile", {
       method: "PATCH",
       body: JSON.stringify({ username: nextName }),
     });
@@ -950,7 +802,7 @@ async function handleUpdatePersonalId(): Promise<void> {
   }
   savingPersonalId.value = true;
   try {
-    const res = await apiFetch<{ ok: boolean; personal_id: string; personal_id_changed: boolean }>(
+    const res = await request<{ ok: boolean; personal_id: string; personal_id_changed: boolean }>(
       "/api/user/personal-id",
       {
         method: "PATCH",
@@ -971,7 +823,7 @@ async function handleUpdatePersonalId(): Promise<void> {
 async function handleToggleUserRole(targetUser: AdminUserItem): Promise<void> {
   const nextRole: UserRole = targetUser.role === "admin" ? "user" : "admin";
   try {
-    await apiFetch<{ ok: boolean; role: UserRole }>(`/api/admin/users/${targetUser.id}/role`, {
+    await request<{ ok: boolean; role: UserRole }>(`/api/admin/users/${targetUser.id}/role`, {
       method: "PATCH",
       body: JSON.stringify({ role: nextRole }),
     });
@@ -1002,7 +854,7 @@ async function handleSetUserStatus(
     }
   }
   try {
-    await apiFetch<{ ok: boolean; status: UserStatus }>(
+    await request<{ ok: boolean; status: UserStatus }>(
       `/api/admin/users/${targetUser.id}/status`,
       {
         method: "PATCH",
@@ -1038,7 +890,7 @@ onMounted(async () => {
   timer = window.setInterval(updateClock, 1000);
 
   window.addEventListener("popstate", syncRoute);
-  await Promise.all([checkSession(), fetchTurnstileConfig()]);
+  await checkSession();
   await fetchAllData();
   if (isAdminRoute.value) {
     await fetchAdminStatus();
@@ -1048,658 +900,85 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (timer !== null) window.clearInterval(timer);
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
   window.removeEventListener("popstate", syncRoute);
 });
 </script>
 
 <template>
+  <!-- 全局悬浮 Toast（前后台共用） -->
+  <ToastBanner :message="toastMsg" @dismiss="dismissToast" />
+
   <!-- 独立 /admin 管理控制台 -->
-  <div v-if="isAdminRoute" class="console-shell">
-    <aside class="console-sidebar">
-      <div class="console-brand">
-        <span class="console-logo">
-          <AppIcon name="shield" :size="19" />
-        </span>
-        <div>
-          <div class="console-brand-title">站点管理控制台</div>
-          <div class="console-brand-sub">独立路由 · /admin</div>
-        </div>
-      </div>
+  <AdminConsoleView
+    v-if="isAdminRoute"
+    v-model:admin-sub-tab="adminSubTab"
+    v-model:admin-user-query="adminUserQuery"
+    v-model:admin-status-filter="adminStatusFilter"
+    v-model:admin-login-account="adminLoginAccount"
+    v-model:admin-login-password="adminLoginPassword"
+    v-model:admin-reg-email="adminRegEmail"
+    v-model:admin-reg-password="adminRegPassword"
+    v-model:admin-reg-confirm="adminRegConfirm"
+    :is-logged-in="isLoggedIn"
+    :is-admin="isAdmin"
+    :user-id="userId"
+    :user-uid="userUid"
+    :user-personal-id="userPersonalId"
+    :display-current-user="displayCurrentUser"
+    :theme="theme"
+    :palette="palette"
+    :palettes="PALETTES"
+    :has-admin-account="hasAdminAccount"
+    :checking-admin-status="checkingAdminStatus"
+    :admin-pwd-checks="adminPwdChecks"
+    :show-admin-login-pwd="pwdVisible.adminLogin"
+    :show-admin-reg-pwd="pwdVisible.adminReg"
+    :show-admin-reg-confirm-pwd="pwdVisible.adminRegConfirm"
+    :auth-msg="authMsg"
+    :auth-busy="authBusy"
+    :admin-users="adminUsers"
+    :filtered-admin-users="filteredAdminUsers"
+    :admin-total-users="adminTotalUsers"
+    :restricted-users-count="restrictedUsersCount"
+    :public-posts="publicPosts"
+    :loading-admin="loadingAdmin"
+    @toggle-admin-login-pwd="pwdVisible.adminLogin = !pwdVisible.adminLogin"
+    @toggle-admin-reg-pwd="pwdVisible.adminReg = !pwdVisible.adminReg"
+    @toggle-admin-reg-confirm-pwd="pwdVisible.adminRegConfirm = !pwdVisible.adminRegConfirm"
+    @admin-login="handleAdminLogin"
+    @admin-register="handleAdminRegister"
+    @refresh-users="fetchAdminUsers"
+    @refresh-posts="fetchAllData"
+    @toggle-user-role="handleToggleUserRole"
+    @set-user-status="handleSetUserStatus"
+    @read-post="readingPost = $event"
+    @delete-post="handleDeletePost"
+    @set-palette="setPalette"
+    @toggle-theme="toggleTheme"
+    @go-home="goToPath('/')"
+    @logout="handleLogout"
+  />
 
-      <div v-if="isLoggedIn" class="console-user-card">
-        <div class="console-user-avatar">{{ getInitials(displayCurrentUser) }}</div>
-        <div class="console-user-meta">
-          <div class="console-user-name">{{ displayCurrentUser }}</div>
-          <div class="console-user-sub">
-            <span class="status-dot" />
-            <span>UID #{{ userUid ?? "-" }}</span>
-          </div>
-        </div>
-      </div>
-
-      <nav v-if="isLoggedIn && isAdmin" class="console-nav">
-        <div class="console-nav-label">核心管理</div>
-        <button
-          type="button"
-          class="console-nav-item"
-          :class="{ active: adminSubTab === 'users' }"
-          @click="adminSubTab = 'users'; fetchAdminUsers()"
-        >
-          <span class="console-nav-left">
-            <AppIcon name="users" :size="17" />
-            <span>用户与风控管理</span>
-          </span>
-          <span class="console-nav-count">{{ adminTotalUsers }}</span>
-        </button>
-        <button
-          type="button"
-          class="console-nav-item"
-          :class="{ active: adminSubTab === 'posts' }"
-          @click="adminSubTab = 'posts'; fetchAllData()"
-        >
-          <span class="console-nav-left">
-            <AppIcon name="file-text" :size="17" />
-            <span>社区公开内容审核</span>
-          </span>
-          <span class="console-nav-count">{{ publicPosts.length }}</span>
-        </button>
-      </nav>
-
-      <div class="console-sidebar-footer">
-        <div class="palette-picker" style="justify-content: center" title="切换整页背景色系">
-          <button
-            v-for="p in PALETTES"
-            :key="p.key"
-            type="button"
-            class="palette-dot"
-            :class="{ active: palette === p.key }"
-            :style="{ background: p.color }"
-            :title="p.label"
-            @click="setPalette(p.key)"
-          />
-        </div>
-        <button type="button" class="console-side-btn" @click="toggleTheme">
-          <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="15" />
-          <span>{{ theme === "dark" ? "切换浅色外观" : "切换深色外观" }}</span>
-        </button>
-        <button type="button" class="console-side-btn" @click="goToPath('/')">
-          <AppIcon name="arrow-left" :size="15" />
-          <span>返回社区前台</span>
-        </button>
-        <button
-          v-if="isLoggedIn"
-          type="button"
-          class="console-side-btn danger"
-          @click="handleLogout"
-        >
-          <AppIcon name="log-out" :size="15" />
-          <span>退出登录 ({{ displayCurrentUser }})</span>
-        </button>
-      </div>
-    </aside>
-
-    <section class="console-main">
-      <header class="console-header">
-        <div>
-          <div class="console-eyebrow">
-            <AppIcon name="shield-check" :size="13" />
-            <span>ADMIN CONSOLE</span>
-          </div>
-          <h1 class="console-title">
-            {{
-              !isLoggedIn
-                ? "管理员身份验证"
-                : !isAdmin
-                ? "权限不足"
-                : adminSubTab === "users"
-                ? "用户、UID 与账号风控"
-                : "社区公开内容审核"
-            }}
-          </h1>
-          <p class="card-meta" style="margin-top: 4px">
-            {{
-              isLoggedIn
-                ? `当前登录：${displayCurrentUser} · UID #${userUid ?? "-"} · 个人 ID ${userPersonalId}`
-                : "受 Cloudflare Turnstile 保护 · 仅限管理员账号访问"
-            }}
-          </p>
-        </div>
-
-        <div class="row-gap">
-          <span class="cf-status-pill" :class="{ active: turnstileEnabled }">
-            <AppIcon name="shield-check" :size="14" />
-            <span>{{ turnstileEnabled ? "Cloudflare 验证已启用" : "Cloudflare 验证待配置" }}</span>
-          </span>
-          <button
-            v-if="isLoggedIn && isAdmin"
-            type="button"
-            class="btn-ghost icon-inline"
-            @click="adminSubTab === 'users' ? fetchAdminUsers() : fetchAllData()"
-          >
-            <AppIcon name="refresh" :size="14" />
-            <span>同步数据</span>
-          </button>
-        </div>
-      </header>
-
-      <div v-if="toastMsg" class="notice-bar">
-        <span class="icon-inline">
-          <AppIcon name="check-circle" :size="16" />
-          <span>{{ toastMsg }}</span>
-        </span>
-      </div>
-
-      <!-- 1. 未登录 -->
-      <div v-if="!isLoggedIn" class="console-auth-box">
-        <div v-if="checkingAdminStatus" class="empty-state">检查后台初始化状态...</div>
-
-        <!-- 首次初始化注册默认管理员 admin -->
-        <template v-else-if="!hasAdminAccount">
-          <div class="console-auth-hero">
-            <span class="console-auth-badge">
-              <AppIcon name="key" :size="24" />
-            </span>
-            <h2 class="section-title">初始化注册系统管理员</h2>
-            <p class="section-sub">
-              首次进入后台，请创建默认管理员 <strong>admin</strong>（专属 UID #10000）
-            </p>
-          </div>
-          <form class="col-gap" @submit.prevent="handleAdminRegister">
-            <input type="text" class="field-input" value="admin（系统默认管理员）" disabled />
-            <input
-              v-model="adminRegEmail"
-              type="email"
-              class="field-input"
-              placeholder="绑定邮箱（选填）"
-            />
-            <div class="pwd-field">
-              <input
-                v-model="adminRegPassword"
-                :type="pwdVisible.adminReg ? 'text' : 'password'"
-                class="field-input"
-                placeholder="设置管理员密码（≥8 位，含大写字母和数字）"
-              />
-              <button
-                type="button"
-                class="pwd-toggle"
-                :title="pwdVisible.adminReg ? '隐藏密码' : '显示密码'"
-                @click="pwdVisible.adminReg = !pwdVisible.adminReg"
-              >
-                <AppIcon :name="pwdVisible.adminReg ? 'eye-off' : 'eye'" :size="17" />
-              </button>
-            </div>
-            <div class="pwd-field">
-              <input
-                v-model="adminRegConfirm"
-                :type="pwdVisible.adminRegConfirm ? 'text' : 'password'"
-                class="field-input"
-                placeholder="再次确认密码"
-              />
-              <button
-                type="button"
-                class="pwd-toggle"
-                :title="pwdVisible.adminRegConfirm ? '隐藏密码' : '显示密码'"
-                @click="pwdVisible.adminRegConfirm = !pwdVisible.adminRegConfirm"
-              >
-                <AppIcon :name="pwdVisible.adminRegConfirm ? 'eye-off' : 'eye'" :size="17" />
-              </button>
-            </div>
-            <div class="pwd-rules">
-              <span class="pwd-rule-item" :class="{ ok: adminPwdChecks.len }">
-                <AppIcon :name="adminPwdChecks.len ? 'check-circle' : 'circle'" :size="14" />
-                <span>至少 8 位字符</span>
-              </span>
-              <span class="pwd-rule-item" :class="{ ok: adminPwdChecks.upper }">
-                <AppIcon :name="adminPwdChecks.upper ? 'check-circle' : 'circle'" :size="14" />
-                <span>至少 1 个大写字母 (A-Z)</span>
-              </span>
-              <span class="pwd-rule-item" :class="{ ok: adminPwdChecks.digit }">
-                <AppIcon :name="adminPwdChecks.digit ? 'check-circle' : 'circle'" :size="14" />
-                <span>至少 1 个数字 (0-9)</span>
-              </span>
-            </div>
-
-            <TurnstileWidget
-              ref="adminRegTurnstileRef"
-              v-model="adminRegTurnstileToken"
-              :enabled="turnstileEnabled"
-              :site-key="turnstileSiteKey"
-              :theme="theme"
-              action="admin_register"
-            />
-
-            <p v-if="authMsg" class="auth-msg icon-inline">
-              <AppIcon name="alert-triangle" :size="15" />
-              <span>{{ authMsg }}</span>
-            </p>
-            <button type="submit" class="btn-primary btn-block" :disabled="authBusy">
-              <AppIcon name="shield-check" :size="16" />
-              <span>{{ authBusy ? "创建中..." : "创建 admin 并进入后台" }}</span>
-            </button>
-          </form>
-        </template>
-
-        <!-- 管理员登录 -->
-        <template v-else>
-          <div class="console-auth-hero">
-            <span class="console-auth-badge">
-              <AppIcon name="shield-check" :size="24" />
-            </span>
-            <h2 class="section-title">管理员登录</h2>
-            <p class="section-sub">
-              支持使用管理员 UID（如 10000）、个人 ID、用户名（admin）或邮箱登录
-            </p>
-          </div>
-          <form class="col-gap" @submit.prevent="handleAdminLogin">
-            <input
-              v-model="adminLoginAccount"
-              type="text"
-              class="field-input"
-              placeholder="UID / 个人 ID / 用户名 / 邮箱"
-            />
-            <div class="pwd-field">
-              <input
-                v-model="adminLoginPassword"
-                :type="pwdVisible.adminLogin ? 'text' : 'password'"
-                class="field-input"
-                placeholder="登录密码"
-              />
-              <button
-                type="button"
-                class="pwd-toggle"
-                :title="pwdVisible.adminLogin ? '隐藏密码' : '显示密码'"
-                @click="pwdVisible.adminLogin = !pwdVisible.adminLogin"
-              >
-                <AppIcon :name="pwdVisible.adminLogin ? 'eye-off' : 'eye'" :size="17" />
-              </button>
-            </div>
-
-            <TurnstileWidget
-              ref="adminLoginTurnstileRef"
-              v-model="adminLoginTurnstileToken"
-              :enabled="turnstileEnabled"
-              :site-key="turnstileSiteKey"
-              :theme="theme"
-              action="admin_login"
-            />
-
-            <p v-if="authMsg" class="auth-msg icon-inline">
-              <AppIcon name="alert-triangle" :size="15" />
-              <span>{{ authMsg }}</span>
-            </p>
-            <button type="submit" class="btn-primary btn-block" :disabled="authBusy">
-              <AppIcon name="log-in" :size="16" />
-              <span>{{ authBusy ? "安全验证并登录中..." : "登录管理控制台" }}</span>
-            </button>
-          </form>
-        </template>
-      </div>
-
-      <!-- 2. 已登录但不是管理员 -->
-      <div v-else-if="!isAdmin" class="console-auth-box">
-        <div class="console-auth-hero">
-          <span class="console-auth-badge danger">
-            <AppIcon name="lock" :size="24" />
-          </span>
-          <h2 class="section-title">无权访问管理控制台</h2>
-          <p class="section-sub">
-            账号 {{ displayCurrentUser }}（UID #{{ userUid }}）目前无有效管理员权限。
-          </p>
-        </div>
-        <div class="row-gap" style="justify-content: center; margin-top: 12px">
-          <button type="button" class="btn-primary icon-inline" @click="handleLogout">
-            <AppIcon name="log-out" :size="15" />
-            <span>切换管理员账号</span>
-          </button>
-          <button type="button" class="btn-ghost icon-inline" @click="goToPath('/')">
-            <AppIcon name="arrow-left" :size="15" />
-            <span>返回社区前台</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 3. 管理员已登录 -->
-      <template v-else>
-        <div class="console-metrics console-metrics-4">
-          <div class="console-metric-card">
-            <div class="metric-top">
-              <span class="stat-label">注册用户总数</span>
-              <span class="metric-icon accent">
-                <AppIcon name="users" :size="18" />
-              </span>
-            </div>
-            <strong class="stat-num">{{ adminTotalUsers }}</strong>
-            <span class="metric-foot">含所有已注册成员</span>
-          </div>
-          <div class="console-metric-card">
-            <div class="metric-top">
-              <span class="stat-label">管理员人数</span>
-              <span class="metric-icon success">
-                <AppIcon name="shield" :size="18" />
-              </span>
-            </div>
-            <strong class="stat-num">{{ adminUsers.filter((u) => u.role === "admin").length }}</strong>
-            <span class="metric-foot">拥有后台风控权限</span>
-          </div>
-          <div class="console-metric-card">
-            <div class="metric-top">
-              <span class="stat-label">禁用 / 封号数</span>
-              <span class="metric-icon danger">
-                <AppIcon name="ban" :size="18" />
-              </span>
-            </div>
-            <strong class="stat-num" style="color: var(--danger)">{{ restrictedUsersCount }}</strong>
-            <span class="metric-foot">风控限制中账号</span>
-          </div>
-          <div class="console-metric-card">
-            <div class="metric-top">
-              <span class="stat-label">社区公开帖子</span>
-              <span class="metric-icon violet">
-                <AppIcon name="file-text" :size="18" />
-              </span>
-            </div>
-            <strong class="stat-num">{{ publicPosts.length }}</strong>
-            <span class="metric-foot">公开广场可见内容</span>
-          </div>
-        </div>
-
-        <!-- 子面板 A：所有用户 UID / 用户名 / 个人 ID / 状态 / 风控 -->
-        <div v-if="adminSubTab === 'users'" class="console-panel">
-          <div class="section-header">
-            <div>
-              <h3 class="section-title">用户、权限与账号风控</h3>
-              <p class="section-sub">
-                禁用：限制发帖/评论/点赞 · 封号：强制下线并禁止登录 · 解禁：恢复正常
-              </p>
-            </div>
-            <div class="row-gap">
-              <div class="search-field">
-                <AppIcon name="search" :size="15" />
-                <input
-                  v-model="adminUserQuery"
-                  type="text"
-                  class="search-input"
-                  placeholder="搜索 UID / 用户名 / 个人 ID / 邮箱..."
-                />
-              </div>
-              <button type="button" class="btn-mini icon-inline" @click="fetchAdminUsers">
-                <AppIcon name="refresh" :size="13" />
-                <span>刷新</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="filter-bar">
-            <button
-              type="button"
-              class="filter-pill"
-              :class="{ active: adminStatusFilter === 'all' }"
-              @click="adminStatusFilter = 'all'"
-            >
-              全部 ({{ adminUsers.length }})
-            </button>
-            <button
-              type="button"
-              class="filter-pill"
-              :class="{ active: adminStatusFilter === 'active' }"
-              @click="adminStatusFilter = 'active'"
-            >
-              正常 ({{ adminUsers.filter((u) => (u.status || 'active') === 'active').length }})
-            </button>
-            <button
-              type="button"
-              class="filter-pill"
-              :class="{ active: adminStatusFilter === 'disabled' }"
-              @click="adminStatusFilter = 'disabled'"
-            >
-              已禁用 ({{ adminUsers.filter((u) => u.status === 'disabled').length }})
-            </button>
-            <button
-              type="button"
-              class="filter-pill"
-              :class="{ active: adminStatusFilter === 'banned' }"
-              @click="adminStatusFilter = 'banned'"
-            >
-              已封号 ({{ adminUsers.filter((u) => u.status === 'banned').length }})
-            </button>
-          </div>
-
-          <div v-if="loadingAdmin" class="empty-state">加载用户数据中...</div>
-          <div v-else-if="filteredAdminUsers.length === 0" class="empty-state">
-            没有匹配筛选条件的用户记录
-          </div>
-          <div v-else class="console-table-wrap">
-            <table class="console-table">
-              <thead>
-                <tr>
-                  <th>专属 UID</th>
-                  <th>用户信息</th>
-                  <th>个人 ID</th>
-                  <th>角色</th>
-                  <th>账号状态</th>
-                  <th>注册时间</th>
-                  <th>管理操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="u in filteredAdminUsers" :key="u.id">
-                  <td><span class="uid-tag">#{{ u.uid }}</span></td>
-                  <td>
-                    <div class="table-user-cell">
-                      <span class="table-avatar" :class="{ admin: u.role === 'admin' }">
-                        {{ getInitials(u.username) }}
-                      </span>
-                      <div>
-                        <div class="table-user-name">{{ u.username }}</div>
-                        <div v-if="u.email" class="card-meta">{{ u.email }}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td><code class="id-code">{{ u.personal_id || u.id }}</code></td>
-                  <td>
-                    <span class="vis-badge icon-inline" :class="u.role === 'admin' ? 'public' : 'private'">
-                      <AppIcon :name="u.role === 'admin' ? 'shield' : 'user'" :size="12" />
-                      <span>{{ u.role === "admin" ? "管理员" : "普通用户" }}</span>
-                    </span>
-                  </td>
-                  <td>
-                    <span class="status-badge" :class="u.status || 'active'">
-                      {{ getStatusLabel(u.status) }}
-                    </span>
-                  </td>
-                  <td class="muted-cell">{{ formatTime(u.created_at) }}</td>
-                  <td>
-                    <div v-if="u.id !== userId && u.id !== 'admin_root'" class="row-gap">
-                      <button
-                        type="button"
-                        class="btn-mini icon-inline"
-                        @click="handleToggleUserRole(u)"
-                      >
-                        <AppIcon :name="u.role === 'admin' ? 'user-x' : 'award'" :size="13" />
-                        <span>{{ u.role === "admin" ? "取消管理" : "设为管理" }}</span>
-                      </button>
-
-                      <button
-                        v-if="u.status === 'active'"
-                        type="button"
-                        class="btn-warn-sm icon-inline"
-                        @click="handleSetUserStatus(u, 'disabled')"
-                      >
-                        <AppIcon name="alert-triangle" :size="12" />
-                        <span>禁用</span>
-                      </button>
-                      <button
-                        v-if="u.status !== 'banned'"
-                        type="button"
-                        class="btn-danger-sm icon-inline"
-                        @click="handleSetUserStatus(u, 'banned')"
-                      >
-                        <AppIcon name="ban" :size="12" />
-                        <span>封号</span>
-                      </button>
-                      <button
-                        v-if="u.status === 'disabled' || u.status === 'banned'"
-                        type="button"
-                        class="btn-ok-sm icon-inline"
-                        @click="handleSetUserStatus(u, 'active')"
-                      >
-                        <AppIcon name="user-check" :size="12" />
-                        <span>解禁</span>
-                      </button>
-                    </div>
-                    <span v-else class="card-meta icon-inline">
-                      <AppIcon name="shield-check" :size="13" />
-                      <span>{{ u.id === "admin_root" ? "系统默认管理员" : "当前账号" }}</span>
-                    </span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- 子面板 B：社区公开帖子审核删除 -->
-        <div v-if="adminSubTab === 'posts'" class="console-panel">
-          <div class="section-header">
-            <div>
-              <h3 class="section-title">社区公开帖子审核</h3>
-              <p class="section-sub">管理员可直接删除社区中的违规公开帖子（他人私密内容不可见）</p>
-            </div>
-            <button type="button" class="btn-mini icon-inline" @click="fetchAllData">
-              <AppIcon name="refresh" :size="13" />
-              <span>刷新列表</span>
-            </button>
-          </div>
-
-          <div v-if="publicPosts.length === 0" class="empty-state">暂无社区公开帖子</div>
-          <div v-else class="console-table-wrap">
-            <table class="console-table">
-              <thead>
-                <tr>
-                  <th>帖子标题</th>
-                  <th>作者 / UID</th>
-                  <th>互动数据</th>
-                  <th>发布时间</th>
-                  <th>审核操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="post in publicPosts" :key="post.id">
-                  <td><strong class="table-post-title">{{ post.title }}</strong></td>
-                  <td>
-                    <div class="row-gap">
-                      <span>{{ post.author_name }}</span>
-                      <span v-if="post.author_uid" class="uid-tag">#{{ post.author_uid }}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <div class="metric-inline">
-                      <span class="icon-inline">
-                        <AppIcon name="heart" :size="13" />
-                        <span>{{ post.like_count || 0 }}</span>
-                      </span>
-                      <span class="icon-inline">
-                        <AppIcon name="message-circle" :size="13" />
-                        <span>{{ post.comment_count || 0 }}</span>
-                      </span>
-                    </div>
-                  </td>
-                  <td class="muted-cell">{{ formatTime(post.created_at) }}</td>
-                  <td>
-                    <div class="row-gap">
-                      <button type="button" class="btn-mini icon-inline" @click="readingPost = post">
-                        <AppIcon name="eye" :size="13" />
-                        <span>查看</span>
-                      </button>
-                      <button type="button" class="btn-danger-sm icon-inline" @click="handleDeletePost(post.id)">
-                        <AppIcon name="trash" :size="12" />
-                        <span>删除违规</span>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </template>
-    </section>
-  </div>
-
-  <!-- 前台主社区界面（毛玻璃风格） -->
+  <!-- 前台主社区界面 -->
   <div v-else class="site-wrapper">
-    <div class="nav-wrap">
-      <header class="glass-nav">
-        <button type="button" class="brand-btn" @click="activeTab = 'home'">
-          <span class="brand-avatar">{{ getInitials(displayCurrentUser) }}</span>
-          <span>欢迎您，{{ displayCurrentUser }}</span>
-          <span v-if="isLoggedIn && userUid" class="uid-tag">#{{ userUid }}</span>
-        </button>
-
-        <nav class="nav-links" aria-label="主导航">
-          <button type="button" class="nav-pill" :class="{ active: activeTab === 'home' }" @click="activeTab = 'home'">
-            <AppIcon name="home" :size="15" />
-            <span>首页</span>
-          </button>
-          <button type="button" class="nav-pill" :class="{ active: activeTab === 'community' }" @click="activeTab = 'community'">
-            <AppIcon name="compass" :size="15" />
-            <span>社区</span>
-          </button>
-          <button type="button" class="nav-pill" :class="{ active: activeTab === 'moments' }" @click="activeTab = 'moments'">
-            <AppIcon name="sparkles" :size="15" />
-            <span>日常动态</span>
-          </button>
-          <button type="button" class="nav-pill" :class="{ active: activeTab === 'private_space' }" @click="activeTab = 'private_space'">
-            <AppIcon name="lock" :size="15" />
-            <span>私密空间</span>
-          </button>
-          <button
-            v-if="isLoggedIn"
-            type="button"
-            class="nav-pill"
-            :class="{ active: activeTab === 'profile' }"
-            @click="profileNameInput = displayCurrentUser; profileIdInput = userPersonalId; activeTab = 'profile'"
-          >
-            <AppIcon name="user" :size="15" />
-            <span>用户中心</span>
-          </button>
-          <button v-if="isAdmin" type="button" class="nav-pill admin-entry" @click="goToPath('/admin')">
-            <AppIcon name="shield" :size="15" />
-            <span>管理后台</span>
-          </button>
-        </nav>
-
-        <div class="nav-actions">
-          <button type="button" class="upload-blog-btn" @click="openPostModal(true)">
-            <AppIcon name="plus" :size="15" />
-            <span>发布帖子</span>
-          </button>
-          <div class="palette-picker" title="切换整页背景色系">
-            <button
-              v-for="p in PALETTES"
-              :key="p.key"
-              type="button"
-              class="palette-dot"
-              :class="{ active: palette === p.key }"
-              :style="{ background: p.color }"
-              :title="p.label"
-              @click="setPalette(p.key)"
-            />
-          </div>
-          <button type="button" class="icon-btn icon-only" title="切换深浅色主题" @click="toggleTheme">
-            <AppIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="16" />
-          </button>
-          <button v-if="isLoggedIn" type="button" class="icon-btn" @click="handleLogout">
-            <AppIcon name="log-out" :size="15" />
-            <span>退出</span>
-          </button>
-          <button v-else type="button" class="icon-btn primary-outline" @click="openAuthModal('login')">
-            <AppIcon name="log-in" :size="15" />
-            <span>登录 / 注册</span>
-          </button>
-        </div>
-      </header>
-    </div>
+    <NavHeader
+      v-model:active-tab="activeTab"
+      :is-logged-in="isLoggedIn"
+      :is-admin="isAdmin"
+      :display-current-user="displayCurrentUser"
+      :user-uid="userUid"
+      :theme="theme"
+      :palette="palette"
+      :palettes="PALETTES"
+      @open-post="openPostModal"
+      @open-profile="openProfileTab"
+      @go-admin="goToPath('/admin')"
+      @set-palette="setPalette"
+      @toggle-theme="toggleTheme"
+      @open-auth="openAuthModal"
+      @logout="handleLogout"
+    />
 
     <main class="main-container">
       <div v-if="isDisabledUser" class="warn-bar icon-inline">
@@ -1707,789 +986,134 @@ onUnmounted(() => {
         <span>您的账号当前已被管理员禁用，暂无法发布帖子、日常、评论、点赞或修改资料。</span>
       </div>
 
-      <div v-if="toastMsg" class="notice-bar">
-        <span class="icon-inline">
-          <AppIcon name="check-circle" :size="16" />
-          <span>{{ toastMsg }}</span>
-        </span>
-      </div>
+      <HomeView
+        v-if="activeTab === 'home'"
+        :is-logged-in="isLoggedIn"
+        :display-current-user="displayCurrentUser"
+        :user-uid="userUid"
+        :user-personal-id="userPersonalId"
+        :clock-text="clockText"
+        :loading-data="loadingData"
+        :public-posts="publicPosts"
+        :public-notes="publicNotes"
+        @navigate="navigateTab"
+        @read-post="readingPost = $event"
+        @open-auth="openAuthModal"
+      />
 
-      <!-- 1. 首页 -->
-      <template v-if="activeTab === 'home'">
-        <section class="hero-grid">
-          <div class="glass-card hero-main">
-            <div class="hero-profile">
-              <div class="hero-avatar">{{ getInitials(displayCurrentUser) }}</div>
-              <div>
-                <h1 class="hero-title">欢迎您，{{ displayCurrentUser }}</h1>
-                <p class="hero-subtitle">社区交流、日常动态与个人私密空间</p>
-              </div>
-            </div>
-            <div class="tag-row">
-              <span class="tag-chip"><span class="status-dot" />社区运行中</span>
-              <span v-if="isLoggedIn && userUid" class="tag-chip">专属 UID：#{{ userUid }}</span>
-              <span v-if="isLoggedIn && userPersonalId" class="tag-chip">个人 ID：{{ userPersonalId }}</span>
-              <span v-else class="tag-chip">点击右上角登录获取专属 UID</span>
-            </div>
-          </div>
+      <CommunityView
+        v-else-if="activeTab === 'community'"
+        v-model:comment-input="commentInput"
+        :public-posts="publicPosts"
+        :loading-data="loadingData"
+        :is-logged-in="isLoggedIn"
+        :is-admin="isAdmin"
+        :is-disabled-user="isDisabledUser"
+        :open-comment-post-id="openCommentPostId"
+        :comment-tree="commentTree"
+        :loading-comments="loadingComments"
+        :reply-target="replyTarget"
+        :submitting-comment="submittingComment"
+        @open-post="openPostModal"
+        @read-post="readingPost = $event"
+        @toggle-like="handleToggleLike"
+        @toggle-comments="toggleCommentsPanel"
+        @toggle-visibility="handleTogglePostVisibility"
+        @delete-post="handleDeletePost"
+        @toggle-comment-like="handleToggleCommentLike"
+        @start-reply="startReply"
+        @cancel-reply="replyTarget = null"
+        @delete-comment="handleDeleteComment"
+        @submit-comment="handleSubmitComment"
+      />
 
-          <div class="glass-card bento-side">
-            <div class="clock-box">
-              <div class="clock-label icon-inline">
-                <AppIcon name="clock" :size="13" />
-                <span>当前本地时间</span>
-              </div>
-              <div class="clock-time">{{ clockText }}</div>
-            </div>
-            <div class="stats-row">
-              <div class="stat-card">
-                <div class="stat-num">{{ publicPosts.length }}</div>
-                <div class="stat-label">社区帖子</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-num">{{ publicNotes.length }}</div>
-                <div class="stat-label">公开日常</div>
-              </div>
-            </div>
-          </div>
-        </section>
+      <MomentsView
+        v-else-if="activeTab === 'moments'"
+        v-model:note-content="noteContent"
+        v-model:mood="mood"
+        :public-notes="publicNotes"
+        :is-logged-in="isLoggedIn"
+        :is-admin="isAdmin"
+        :is-disabled-user="isDisabledUser"
+        :note-is-public="noteIsPublic"
+        :publishing-note="publishingNote"
+        :moods="MOODS"
+        @toggle-note-public="noteIsPublic = !noteIsPublic"
+        @publish-note="handlePublishNote"
+        @open-auth="openAuthModal"
+        @toggle-note-visibility="handleToggleNoteVisibility"
+        @delete-note="handleDeleteNote"
+      />
 
-        <section class="glass-card">
-          <div class="section-header">
-            <div>
-              <h2 class="section-title">社区 · 最新帖子</h2>
-              <p class="section-sub">浏览大家公开分享的内容，支持点赞、楼中楼评论与公开/私密切换</p>
-            </div>
-            <button type="button" class="link-btn icon-inline" @click="activeTab = 'community'">
-              <span>进入社区</span>
-              <AppIcon name="arrow-right" :size="14" />
-            </button>
-          </div>
+      <PrivateSpaceView
+        v-else-if="activeTab === 'private_space'"
+        :is-logged-in="isLoggedIn"
+        :private-posts="privatePosts"
+        :private-notes="privateNotes"
+        @open-auth="openAuthModal"
+        @open-post="openPostModal"
+        @read-post="readingPost = $event"
+        @toggle-post-visibility="handleTogglePostVisibility"
+        @delete-post="handleDeletePost"
+        @toggle-note-visibility="handleToggleNoteVisibility"
+        @delete-note="handleDeleteNote"
+      />
 
-          <div v-if="loadingData" class="empty-state">加载中...</div>
-          <div v-else-if="publicPosts.length === 0" class="empty-state">
-            社区还没有帖子，点击右上角「发布帖子」发第一条吧~
-          </div>
-          <div v-else class="blog-grid">
-            <article v-for="post in publicPosts.slice(0, 4)" :key="post.id" class="blog-card" @click="readingPost = post">
-              <div>
-                <div class="card-meta" style="margin-bottom: 10px">
-                  <span class="vis-badge public icon-inline">
-                    <AppIcon name="globe" :size="12" />
-                    <span>社区公开</span>
-                  </span>
-                  <span class="row-gap" style="gap: 6px">
-                    <span>{{ post.author_name }}</span>
-                    <span v-if="post.author_uid" class="uid-tag">#{{ post.author_uid }}</span>
-                  </span>
-                </div>
-                <h3 class="blog-title">{{ post.title }}</h3>
-                <p class="blog-excerpt">{{ post.content }}</p>
-              </div>
-              <div class="card-meta">
-                <span>{{ formatTime(post.created_at) }}</span>
-                <span class="metric-inline">
-                  <span class="icon-inline">
-                    <AppIcon name="heart" :size="13" :filled="Boolean(post.liked_by_me)" />
-                    <span>{{ post.like_count || 0 }}</span>
-                  </span>
-                  <span class="icon-inline">
-                    <AppIcon name="message-circle" :size="13" />
-                    <span>{{ post.comment_count || 0 }}</span>
-                  </span>
-                </span>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="glass-card">
-          <div class="section-header">
-            <h2 class="section-title">最新日常 · Moments</h2>
-            <button type="button" class="link-btn icon-inline" @click="activeTab = 'moments'">
-              <span>查看全部 / 发布</span>
-              <AppIcon name="arrow-right" :size="14" />
-            </button>
-          </div>
-
-          <div v-if="loadingData" class="empty-state">加载中...</div>
-          <div v-else-if="publicNotes.length === 0" class="empty-state">还没有公开日常~</div>
-          <div v-else class="feed-list">
-            <div v-for="note in publicNotes.slice(0, 3)" :key="note.id" class="moment-card">
-              <div class="card-meta">
-                <span class="mood-badge">{{ note.mood || "日常" }}</span>
-                <span>{{ formatTime(note.created_at) }}</span>
-              </div>
-              <p class="card-text">{{ note.content }}</p>
-            </div>
-          </div>
-        </section>
-      </template>
-
-      <!-- 2. 社区（支持帖子点赞、评论楼中楼与评论点赞） -->
-      <section v-if="activeTab === 'community'" class="glass-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">社区广场</h2>
-            <p class="section-sub">所有公开帖子均展示在这里，共 {{ publicPosts.length }} 篇</p>
-          </div>
-          <button type="button" class="btn-primary icon-inline" @click="openPostModal(true)">
-            <AppIcon name="plus" :size="15" />
-            <span>发布帖子</span>
-          </button>
-        </div>
-
-        <div v-if="loadingData" class="empty-state">加载中...</div>
-        <div v-else-if="publicPosts.length === 0" class="empty-state">
-          社区暂时空空的，点击上方「发布帖子」发第一篇吧~
-        </div>
-        <div v-else class="pyq-feed">
-          <article v-for="post in publicPosts" :key="post.id" class="pyq-item">
-            <div class="pyq-avatar">{{ getInitials(post.author_name) }}</div>
-            <div class="pyq-body">
-              <div class="pyq-top">
-                <div class="row-gap">
-                  <span class="pyq-author">{{ post.author_name }}</span>
-                  <span v-if="post.author_uid" class="uid-tag">#{{ post.author_uid }}</span>
-                </div>
-                <span class="vis-badge public icon-inline">
-                  <AppIcon name="globe" :size="12" />
-                  <span>公开</span>
-                </span>
-              </div>
-
-              <h3 class="pyq-title" @click="readingPost = post">{{ post.title }}</h3>
-              <p class="pyq-content clamped">{{ post.content }}</p>
-
-              <div class="pyq-footer">
-                <span>{{ formatTime(post.created_at) }}</span>
-                <div class="pyq-actions">
-                  <button
-                    type="button"
-                    class="btn-mini like-btn icon-inline"
-                    :class="{ liked: post.liked_by_me }"
-                    @click="handleToggleLike(post)"
-                  >
-                    <AppIcon name="heart" :size="13" :filled="Boolean(post.liked_by_me)" />
-                    <span>{{ post.like_count || 0 }}</span>
-                  </button>
-                  <button type="button" class="btn-mini icon-inline" @click="toggleCommentsPanel(post.id)">
-                    <AppIcon name="message-circle" :size="13" />
-                    <span>{{ post.comment_count || 0 }}</span>
-                  </button>
-                  <button type="button" class="btn-mini icon-inline" @click="readingPost = post">
-                    <AppIcon name="maximize" :size="12" />
-                    <span>展开全文</span>
-                  </button>
-                  <button v-if="post.is_mine" type="button" class="btn-mini icon-inline" @click="handleTogglePostVisibility(post)">
-                    <AppIcon name="lock" :size="12" />
-                    <span>设为私密</span>
-                  </button>
-                  <button v-if="post.is_mine || isAdmin" type="button" class="btn-danger-sm icon-inline" @click="handleDeletePost(post.id)">
-                    <AppIcon name="trash" :size="12" />
-                    <span>{{ post.is_mine ? "删除" : "管理员删除" }}</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- 帖子内嵌评论区（含楼中楼 + 评论点赞） -->
-              <div v-if="openCommentPostId === post.id" class="comment-box">
-                <div v-if="loadingComments" class="card-meta">加载评论中...</div>
-                <div v-else-if="commentTree.length === 0" class="card-meta">
-                  暂无评论，来抢个沙发吧~
-                </div>
-                <div v-else class="comment-list">
-                  <div v-for="c in commentTree" :key="c.id" class="comment-item">
-                    <!-- 主评论 -->
-                    <div class="card-meta">
-                      <div class="row-gap">
-                        <strong>{{ c.author_name }}</strong>
-                        <span v-if="c.author_uid" class="uid-tag">#{{ c.author_uid }}</span>
-                        <span>{{ formatTime(c.created_at) }}</span>
-                      </div>
-                      <div class="row-gap">
-                        <button
-                          type="button"
-                          class="btn-mini like-btn icon-inline"
-                          :class="{ liked: c.liked_by_me }"
-                          @click="handleToggleCommentLike(post, c.id)"
-                        >
-                          <AppIcon name="heart" :size="12" :filled="Boolean(c.liked_by_me)" />
-                          <span>{{ c.like_count || 0 }}</span>
-                        </button>
-                        <button
-                          type="button"
-                          class="btn-mini icon-inline"
-                          @click="startReply(c.id, c.author_name)"
-                        >
-                          <AppIcon name="reply" :size="12" />
-                          <span>回复</span>
-                        </button>
-                        <button
-                          v-if="c.is_mine || isAdmin"
-                          type="button"
-                          class="btn-danger-sm icon-inline"
-                          @click="handleDeleteComment(post, c.id)"
-                        >
-                          <AppIcon name="trash" :size="12" />
-                          <span>删除</span>
-                        </button>
-                      </div>
-                    </div>
-                    <p class="comment-text">{{ c.content }}</p>
-
-                    <!-- 楼中楼子回复列表 -->
-                    <div v-if="c.replies.length > 0" class="reply-list">
-                      <div v-for="r in c.replies" :key="r.id" class="reply-item">
-                        <div class="card-meta">
-                          <div class="row-gap">
-                            <strong>{{ r.author_name }}</strong>
-                            <span v-if="r.author_uid" class="uid-tag">#{{ r.author_uid }}</span>
-                            <span v-if="r.reply_to_name" class="reply-at">回复 @{{ r.reply_to_name }}</span>
-                            <span>{{ formatTime(r.created_at) }}</span>
-                          </div>
-                          <div class="row-gap">
-                            <button
-                              type="button"
-                              class="btn-mini like-btn icon-inline"
-                              :class="{ liked: r.liked_by_me }"
-                              @click="handleToggleCommentLike(post, r.id)"
-                            >
-                              <AppIcon name="heart" :size="12" :filled="Boolean(r.liked_by_me)" />
-                              <span>{{ r.like_count || 0 }}</span>
-                            </button>
-                            <button
-                              type="button"
-                              class="btn-mini icon-inline"
-                              @click="startReply(c.id, r.author_name)"
-                            >
-                              <AppIcon name="reply" :size="12" />
-                              <span>回复</span>
-                            </button>
-                            <button
-                              v-if="r.is_mine || isAdmin"
-                              type="button"
-                              class="btn-danger-sm icon-inline"
-                              @click="handleDeleteComment(post, r.id)"
-                            >
-                              <AppIcon name="trash" :size="12" />
-                              <span>删除</span>
-                            </button>
-                          </div>
-                        </div>
-                        <p class="comment-text">{{ r.content }}</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- 正在回复提示条 -->
-                <div v-if="replyTarget" class="replying-bar">
-                  <span>正在回复 <strong>@{{ replyTarget.replyToName }}</strong></span>
-                  <button type="button" class="btn-mini" @click="replyTarget = null">取消回复</button>
-                </div>
-
-                <form class="comment-form" @submit.prevent="handleSubmitComment(post)">
-                  <input
-                    v-model="commentInput"
-                    type="text"
-                    maxlength="500"
-                    class="field-input"
-                    :disabled="isDisabledUser"
-                    :placeholder="
-                      !isLoggedIn
-                        ? '登录后即可发表评论'
-                        : isDisabledUser
-                        ? '账号已被禁用，暂无法评论'
-                        : replyTarget
-                        ? `回复 @${replyTarget.replyToName}...`
-                        : '写下你的评论...'
-                    "
-                  />
-                  <button
-                    type="submit"
-                    class="btn-primary"
-                    style="white-space: nowrap; padding: 8px 14px"
-                    :disabled="submittingComment || !commentInput.trim() || isDisabledUser"
-                  >
-                    {{ submittingComment ? "发送中" : replyTarget ? "回复" : "评论" }}
-                  </button>
-                </form>
-              </div>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- 3. 日常动态 -->
-      <section v-if="activeTab === 'moments'" class="glass-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">日常动态 · Moments</h2>
-            <p class="section-sub">分享短动态，发布时可自由选择公开或仅自己可见</p>
-          </div>
-          <span class="card-meta">共 {{ publicNotes.length }} 条公开动态</span>
-        </div>
-
-        <form v-if="isLoggedIn" class="composer-form" @submit.prevent="handlePublishNote">
-          <textarea
-            v-model="noteContent"
-            class="field-textarea"
-            :disabled="isDisabledUser"
-            :placeholder="isDisabledUser ? '账号已被禁用，暂无法发布日常' : '此刻在想什么？记录一条日常...'"
-          />
-          <div class="mood-bar">
-            <div class="mood-pills">
-              <button v-for="m in MOODS" :key="m" type="button" class="mood-pill" :class="{ active: mood === m }" @click="mood = m">
-                {{ m }}
-              </button>
-            </div>
-            <div class="row-gap">
-              <button type="button" class="btn-mini icon-inline" @click="noteIsPublic = !noteIsPublic">
-                <AppIcon :name="noteIsPublic ? 'globe' : 'lock'" :size="13" />
-                <span>{{ noteIsPublic ? "公开可见" : "仅自己可见" }}</span>
-              </button>
-              <button
-                type="submit"
-                class="btn-primary icon-inline"
-                :disabled="publishingNote || !noteContent.trim() || isDisabledUser"
-              >
-                <AppIcon name="send" :size="14" />
-                <span>{{ publishingNote ? "发布中..." : "发布动态" }}</span>
-              </button>
-            </div>
-          </div>
-        </form>
-
-        <div v-else class="notice-bar" style="margin-bottom: 20px">
-          <span>登录后即可发布日常动态</span>
-          <button type="button" class="btn-primary" @click="openAuthModal('login')">立即登录</button>
-        </div>
-
-        <div v-if="publicNotes.length === 0" class="empty-state">暂无公开动态</div>
-        <div v-else class="feed-list">
-          <div v-for="note in publicNotes" :key="note.id" class="moment-card">
-            <div class="card-meta">
-              <div class="row-gap">
-                <span class="mood-badge">{{ note.mood || "日常" }}</span>
-                <span>{{ note.author_name }}</span>
-                <span v-if="note.author_uid" class="uid-tag">#{{ note.author_uid }}</span>
-              </div>
-              <div class="row-gap">
-                <span>{{ formatTime(note.created_at) }}</span>
-                <button v-if="note.is_mine" type="button" class="btn-mini" @click="handleToggleNoteVisibility(note)">
-                  设为私密
-                </button>
-                <button v-if="note.is_mine || isAdmin" type="button" class="btn-danger-sm" @click="handleDeleteNote(note.id)">
-                  {{ note.is_mine ? "删除" : "管理员删除" }}
-                </button>
-              </div>
-            </div>
-            <p class="card-text">{{ note.content }}</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. 私密空间 -->
-      <section v-if="activeTab === 'private_space'" class="glass-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title icon-inline">
-              <AppIcon name="lock" :size="19" />
-              <span>我的私密空间</span>
-            </h2>
-            <p class="section-sub">仅你自己登录后可见（包括管理员在内的其他人都看不到），随时可删除或转为公开</p>
-          </div>
-          <button v-if="isLoggedIn" type="button" class="btn-primary icon-inline" @click="openPostModal(false)">
-            <AppIcon name="plus" :size="15" />
-            <span>写一篇私密帖子</span>
-          </button>
-        </div>
-
-        <div v-if="!isLoggedIn" class="notice-bar">
-          <span>请先登录以查看和管理你的私密内容</span>
-          <button type="button" class="btn-primary" @click="openAuthModal('login')">立即登录</button>
-        </div>
-
-        <div v-else class="col-gap" style="gap: 24px">
-          <div>
-            <h3 class="sub-heading">私密帖子（{{ privatePosts.length }} 篇）</h3>
-            <div v-if="privatePosts.length === 0" class="empty-state">暂无私密帖子</div>
-            <div v-else class="pyq-feed">
-              <article v-for="post in privatePosts" :key="post.id" class="pyq-item">
-                <div class="pyq-avatar private-av">
-                  <AppIcon name="lock" :size="19" />
-                </div>
-                <div class="pyq-body">
-                  <div class="pyq-top">
-                    <span class="pyq-author">{{ post.author_name }}</span>
-                    <span class="vis-badge private icon-inline">
-                      <AppIcon name="lock" :size="12" />
-                      <span>仅自己可见</span>
-                    </span>
-                  </div>
-                  <h3 class="pyq-title" @click="readingPost = post">{{ post.title }}</h3>
-                  <p class="pyq-content clamped">{{ post.content }}</p>
-                  <div class="pyq-footer">
-                    <span>{{ formatTime(post.created_at) }}</span>
-                    <div class="pyq-actions">
-                      <button type="button" class="btn-mini icon-inline" @click="readingPost = post">
-                        <AppIcon name="maximize" :size="12" />
-                        <span>展开全文</span>
-                      </button>
-                      <button type="button" class="btn-mini icon-inline" @click="handleTogglePostVisibility(post)">
-                        <AppIcon name="globe" :size="12" />
-                        <span>转为社区公开</span>
-                      </button>
-                      <button type="button" class="btn-danger-sm icon-inline" @click="handleDeletePost(post.id)">
-                        <AppIcon name="trash" :size="12" />
-                        <span>删除</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            </div>
-          </div>
-
-          <div>
-            <h3 class="sub-heading">私密日常（{{ privateNotes.length }} 条）</h3>
-            <div v-if="privateNotes.length === 0" class="empty-state">暂无私密日常</div>
-            <div v-else class="feed-list">
-              <div v-for="note in privateNotes" :key="note.id" class="moment-card">
-                <div class="card-meta">
-                  <div class="row-gap">
-                    <span class="vis-badge private icon-inline">
-                      <AppIcon name="lock" :size="12" />
-                      <span>私密</span>
-                    </span>
-                    <span class="mood-badge">{{ note.mood || "日常" }}</span>
-                  </div>
-                  <div class="row-gap">
-                    <span>{{ formatTime(note.created_at) }}</span>
-                    <button type="button" class="btn-mini icon-inline" @click="handleToggleNoteVisibility(note)">
-                      <AppIcon name="globe" :size="12" />
-                      <span>转为公开</span>
-                    </button>
-                    <button type="button" class="btn-danger-sm icon-inline" @click="handleDeleteNote(note.id)">
-                      <AppIcon name="trash" :size="12" />
-                      <span>删除</span>
-                    </button>
-                  </div>
-                </div>
-                <p class="card-text">{{ note.content }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 5. 用户中心（专属 UID、限改一次个人 ID、修改用户名） -->
-      <section v-if="activeTab === 'profile' && isLoggedIn" class="glass-card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">用户中心</h2>
-            <p class="section-sub">管理你的专属 UID、个人 ID（限改 1 次）与显示用户名</p>
-          </div>
-          <div class="row-gap">
-            <span class="status-badge" :class="userStatus">{{ getStatusLabel(userStatus) }}</span>
-            <span class="vis-badge icon-inline" :class="isAdmin ? 'public' : 'private'">
-              <AppIcon :name="isAdmin ? 'shield' : 'user'" :size="12" />
-              <span>{{ isAdmin ? "管理员" : "普通用户" }}</span>
-            </span>
-          </div>
-        </div>
-
-        <div class="composer-form">
-          <div class="copy-row">
-            <span>专属 UID：<span class="uid-tag">#{{ userUid }}</span></span>
-            <button type="button" class="btn-mini icon-inline" @click="copyText(userUid, '专属 UID')">
-              <AppIcon name="copy" :size="12" />
-              <span>复制 UID</span>
-            </button>
-          </div>
-
-          <div class="copy-row">
-            <span>个人 ID：<code class="id-code">{{ userPersonalId }}</code></span>
-            <button type="button" class="btn-mini icon-inline" @click="copyText(userPersonalId, '个人 ID')">
-              <AppIcon name="copy" :size="12" />
-              <span>复制 ID</span>
-            </button>
-          </div>
-
-          <div v-if="personalIdChanged" class="card-meta icon-inline">
-            <AppIcon name="lock" :size="13" />
-            <span>个人 ID 已修改过 1 次，无法再次更改</span>
-          </div>
-          <form v-else class="row-gap" style="margin-top: 2px" @submit.prevent="handleUpdatePersonalId">
-            <input
-              v-model="profileIdInput"
-              type="text"
-              maxlength="24"
-              class="field-input"
-              style="flex: 1"
-              :disabled="isDisabledUser"
-              placeholder="自定义个人 ID（3~24 位字母/数字/_/-，仅可修改一次）"
-            />
-            <button
-              type="submit"
-              class="btn-primary"
-              style="white-space: nowrap"
-              :disabled="savingPersonalId || isDisabledUser || !profileIdInput.trim() || profileIdInput.trim() === userPersonalId"
-            >
-              {{ savingPersonalId ? "保存中..." : "修改个人 ID（限1次）" }}
-            </button>
-          </form>
-
-          <div class="card-meta" style="margin-top: 4px">绑定邮箱：{{ userEmail || "未填写" }}</div>
-
-          <div v-if="userId === 'admin_root'" class="notice-bar">
-            <span>默认管理员 admin 用户名受系统保护，不可修改。</span>
-          </div>
-          <form v-else class="col-gap" style="margin-top: 8px" @submit.prevent="handleUpdateUsername">
-            <input
-              v-model="profileNameInput"
-              type="text"
-              maxlength="20"
-              class="field-input"
-              :disabled="isDisabledUser"
-              placeholder="输入新的用户名（2~20 字，不可重复）"
-            />
-            <div class="flex-end">
-              <button type="submit" class="btn-primary" :disabled="savingProfile || isDisabledUser || !profileNameInput.trim()">
-                {{ savingProfile ? "保存中..." : "保存用户名" }}
-              </button>
-            </div>
-          </form>
-        </div>
-      </section>
+      <ProfileView
+        v-else-if="activeTab === 'profile' && isLoggedIn"
+        v-model:profile-name-input="profileNameInput"
+        v-model:profile-id-input="profileIdInput"
+        :user-id="userId"
+        :user-uid="userUid"
+        :user-personal-id="userPersonalId"
+        :personal-id-changed="personalIdChanged"
+        :user-email="userEmail"
+        :user-status="userStatus"
+        :is-admin="isAdmin"
+        :is-disabled-user="isDisabledUser"
+        :saving-profile="savingProfile"
+        :saving-personal-id="savingPersonalId"
+        @copy="handleCopy"
+        @update-personal-id="handleUpdatePersonalId"
+        @update-username="handleUpdateUsername"
+      />
     </main>
 
     <footer class="site-footer">
       <p>© 2026 Vue 3 + TypeScript + Cloudflare D1 社区</p>
     </footer>
-
-    <!-- 发布帖子弹窗 -->
-    <div v-if="showPostModal" class="modal-backdrop" @click="showPostModal = false">
-      <div class="modal-box modal-wide" @click.stop>
-        <div class="section-header" style="margin-bottom: 0">
-          <h3 class="section-title">发布新帖子</h3>
-          <button type="button" class="modal-close-btn" title="关闭" @click="showPostModal = false">
-            <AppIcon name="x" :size="17" />
-          </button>
-        </div>
-
-        <form class="col-gap" @submit.prevent="handlePublishPost">
-          <input v-model="postTitle" type="text" class="field-input" placeholder="输入帖子标题..." />
-          <textarea v-model="postContent" class="field-textarea" style="min-height: 200px" placeholder="写下你想分享的内容..." />
-
-          <div>
-            <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 8px">可见范围</div>
-            <div class="vis-selector">
-              <button type="button" class="vis-option" :class="{ 'active-public': postIsPublic }" @click="postIsPublic = true">
-                <span class="vis-option-title icon-inline">
-                  <AppIcon name="globe" :size="15" />
-                  <span>社区公开</span>
-                </span>
-                <span class="vis-option-desc">发布到「社区」，所有访客可见</span>
-              </button>
-              <button type="button" class="vis-option" :class="{ 'active-private': !postIsPublic }" @click="postIsPublic = false">
-                <span class="vis-option-title icon-inline">
-                  <AppIcon name="lock" :size="15" />
-                  <span>仅自己可见</span>
-                </span>
-                <span class="vis-option-desc">仅存入「私密空间」，其他人不可见</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="flex-end">
-            <button type="button" class="btn-ghost" @click="showPostModal = false">取消</button>
-            <button type="submit" class="btn-primary icon-inline" :disabled="publishingPost || !postTitle.trim() || !postContent.trim()">
-              <AppIcon name="send" :size="14" />
-              <span>{{ publishingPost ? "发布中..." : postIsPublic ? "发布到社区" : "保存到私密空间" }}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- 前台登录 / 注册弹窗 -->
-    <div v-if="showAuthModal" class="modal-backdrop" @click="showAuthModal = false">
-      <div class="modal-box" @click.stop>
-        <template v-if="regSuccessInfo">
-          <div class="auth-success-box">
-            <h3 class="section-title icon-inline" style="color: var(--public)">
-              <AppIcon name="check-circle" :size="20" />
-              <span>注册成功</span>
-            </h3>
-            <p class="section-sub">欢迎加入社区，系统已为你自动登录并分配专属身份编号：</p>
-            <div class="copy-row">
-              <span>用户名：<strong>{{ regSuccessInfo.username }}</strong></span>
-            </div>
-            <div class="copy-row">
-              <span>专属 UID：<span class="uid-tag">#{{ regSuccessInfo.uid }}</span></span>
-              <button type="button" class="btn-mini icon-inline" @click="copyText(regSuccessInfo.uid, '专属 UID')">
-                <AppIcon name="copy" :size="12" />
-                <span>复制</span>
-              </button>
-            </div>
-            <div class="copy-row">
-              <span>个人 ID：<code class="id-code">{{ regSuccessInfo.id }}</code></span>
-              <button type="button" class="btn-mini icon-inline" @click="copyText(regSuccessInfo.id, '个人 ID')">
-                <AppIcon name="copy" :size="12" />
-                <span>复制</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              class="btn-primary btn-block"
-              style="margin-top: 8px"
-              @click="showAuthModal = false; regSuccessInfo = null"
-            >
-              立即进入社区
-            </button>
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="section-header" style="margin-bottom: 0">
-            <h3 class="section-title icon-inline">
-              <AppIcon name="shield-check" :size="19" />
-              <span>账号中心</span>
-            </h3>
-            <button type="button" class="modal-close-btn" title="关闭" @click="showAuthModal = false">
-              <AppIcon name="x" :size="17" />
-            </button>
-          </div>
-
-          <div class="modal-tabs">
-            <button type="button" class="modal-tab" :class="{ active: authMode === 'login' }" @click="switchAuthMode('login')">
-              立即登录
-            </button>
-            <button type="button" class="modal-tab" :class="{ active: authMode === 'register' }" @click="switchAuthMode('register')">
-              注册账号
-            </button>
-          </div>
-
-          <form class="col-gap" @submit.prevent="handleFrontendAuth">
-            <input
-              v-if="authMode === 'login'"
-              v-model="accountInput"
-              type="text"
-              class="field-input"
-              placeholder="输入 UID / 个人 ID / 用户名 / 邮箱"
-            />
-            <template v-else>
-              <input
-                v-model="usernameInput"
-                type="text"
-                maxlength="20"
-                class="field-input"
-                placeholder="用户名（2~20 字，不可重复）"
-              />
-              <input
-                v-model="emailInput"
-                type="email"
-                class="field-input"
-                placeholder="邮箱地址（选填，可作为备用登录方式）"
-              />
-            </template>
-
-            <div class="pwd-field">
-              <input
-                v-model="passwordInput"
-                :type="pwdVisible.front ? 'text' : 'password'"
-                class="field-input"
-                :placeholder="authMode === 'login' ? '请输入密码' : '设置密码（≥8 位，含大写字母和数字）'"
-              />
-              <button
-                type="button"
-                class="pwd-toggle"
-                :title="pwdVisible.front ? '隐藏密码' : '显示密码'"
-                @click="pwdVisible.front = !pwdVisible.front"
-              >
-                <AppIcon :name="pwdVisible.front ? 'eye-off' : 'eye'" :size="17" />
-              </button>
-            </div>
-
-            <template v-if="authMode === 'register'">
-              <div class="pwd-field">
-                <input
-                  v-model="confirmPasswordInput"
-                  :type="pwdVisible.frontConfirm ? 'text' : 'password'"
-                  class="field-input"
-                  placeholder="再次确认密码"
-                />
-                <button
-                  type="button"
-                  class="pwd-toggle"
-                  :title="pwdVisible.frontConfirm ? '隐藏密码' : '显示密码'"
-                  @click="pwdVisible.frontConfirm = !pwdVisible.frontConfirm"
-                >
-                  <AppIcon :name="pwdVisible.frontConfirm ? 'eye-off' : 'eye'" :size="17" />
-                </button>
-              </div>
-              <div class="pwd-rules">
-                <span class="pwd-rule-item" :class="{ ok: regPwdChecks.len }">
-                  <AppIcon :name="regPwdChecks.len ? 'check-circle' : 'circle'" :size="14" />
-                  <span>至少 8 位字符</span>
-                </span>
-                <span class="pwd-rule-item" :class="{ ok: regPwdChecks.upper }">
-                  <AppIcon :name="regPwdChecks.upper ? 'check-circle' : 'circle'" :size="14" />
-                  <span>至少 1 个大写字母 (A-Z)</span>
-                </span>
-                <span class="pwd-rule-item" :class="{ ok: regPwdChecks.digit }">
-                  <AppIcon :name="regPwdChecks.digit ? 'check-circle' : 'circle'" :size="14" />
-                  <span>至少 1 个数字 (0-9)</span>
-                </span>
-              </div>
-            </template>
-
-            <TurnstileWidget
-              ref="frontTurnstileRef"
-              v-model="frontTurnstileToken"
-              :enabled="turnstileEnabled"
-              :site-key="turnstileSiteKey"
-              :theme="theme"
-              :action="authMode === 'login' ? 'login' : 'register'"
-            />
-
-            <p v-if="authMsg" class="auth-msg icon-inline">
-              <AppIcon name="alert-triangle" :size="15" />
-              <span>{{ authMsg }}</span>
-            </p>
-            <button type="submit" class="btn-primary btn-block" :disabled="authBusy">
-              <AppIcon :name="authMode === 'login' ? 'log-in' : 'sparkles'" :size="16" />
-              <span>{{ authBusy ? "处理中..." : authMode === "login" ? "立即登录" : "注册并获取专属 UID" }}</span>
-            </button>
-          </form>
-        </template>
-      </div>
-    </div>
   </div>
 
-  <!-- 帖子全文弹窗（前台与 /admin 后台共用） -->
-  <div v-if="readingPost" class="modal-backdrop" @click="readingPost = null">
-    <div class="modal-box modal-wide" @click.stop>
-      <div class="section-header" style="margin-bottom: 0">
-        <h2 class="section-title" style="font-size: 22px">{{ readingPost.title }}</h2>
-        <button type="button" class="modal-close-btn" title="关闭" @click="readingPost = null">
-          <AppIcon name="x" :size="17" />
-        </button>
-      </div>
-      <div class="card-meta">
-        <div class="row-gap">
-          <span class="vis-badge icon-inline" :class="readingPost.is_public ? 'public' : 'private'">
-            <AppIcon :name="readingPost.is_public ? 'globe' : 'lock'" :size="12" />
-            <span>{{ readingPost.is_public ? "社区公开" : "仅自己可见" }}</span>
-          </span>
-          <span>作者：{{ readingPost.author_name }}</span>
-          <span v-if="readingPost.author_uid" class="uid-tag">#{{ readingPost.author_uid }}</span>
-        </div>
-        <span>发布于 {{ formatTime(readingPost.created_at) }}</span>
-      </div>
-      <div class="card-text read-body">{{ readingPost.content }}</div>
-    </div>
-  </div>
+  <!-- 全局模态框套件（发布帖子 / 登录注册 / 全文阅读） -->
+  <CommunityModals
+    v-model:post-title="postTitle"
+    v-model:post-content="postContent"
+    v-model:post-is-public="postIsPublic"
+    v-model:account-input="accountInput"
+    v-model:username-input="usernameInput"
+    v-model:email-input="emailInput"
+    v-model:password-input="passwordInput"
+    v-model:confirm-password-input="confirmPasswordInput"
+    :show-post-modal="showPostModal"
+    :publishing-post="publishingPost"
+    :show-auth-modal="showAuthModal"
+    :auth-mode="authMode"
+    :auth-msg="authMsg"
+    :auth-busy="authBusy"
+    :reg-success-info="regSuccessInfo"
+    :reg-pwd-checks="regPwdChecks"
+    :show-front-pwd="pwdVisible.front"
+    :show-front-confirm-pwd="pwdVisible.frontConfirm"
+    :reading-post="readingPost"
+    @close-post-modal="showPostModal = false"
+    @publish-post="handlePublishPost"
+    @close-auth-modal="closeAuthModal"
+    @switch-auth-mode="switchAuthMode"
+    @toggle-front-pwd="pwdVisible.front = !pwdVisible.front"
+    @toggle-front-confirm-pwd="pwdVisible.frontConfirm = !pwdVisible.frontConfirm"
+    @submit-auth="handleFrontendAuth"
+    @copy="handleCopy"
+    @finish-reg-success="finishRegSuccess"
+    @close-reading-post="readingPost = null"
+  />
 </template>

@@ -37,17 +37,26 @@ export type IconName =
   | "maximize"
   | "send"
   | "award"
-  | "key";
+  | "key"
+  | "filter"
+  | "chevron-up"
+  | "chevron-down"
+  | "check"
+  | "edit"
+  | "hash"
+  | "sliders";
 
 withDefaults(
   defineProps<{
     name: IconName;
     size?: number;
     filled?: boolean;
+    strokeWidth?: number;
   }>(),
   {
     size: 16,
     filled: false,
+    strokeWidth: 1.85,
   }
 );
 </script>
@@ -60,7 +69,7 @@ withDefaults(
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.85"
+    :stroke-width="strokeWidth"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
@@ -283,6 +292,46 @@ withDefaults(
       <path d="M11 12l9-9" />
       <path d="M16.5 6.5l2.5 2.5" />
       <path d="M14 9l2 2" />
+    </template>
+
+    <template v-else-if="name === 'filter'">
+      <path d="M3.5 5h17l-6.5 7.6v5.2l-4 2v-7.2L3.5 5z" />
+    </template>
+
+    <template v-else-if="name === 'chevron-up'">
+      <path d="M6 15l6-6 6 6" />
+    </template>
+
+    <template v-else-if="name === 'chevron-down'">
+      <path d="M6 9l6 6 6-6" />
+    </template>
+
+    <template v-else-if="name === 'check'">
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </template>
+
+    <template v-else-if="name === 'edit'">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+    </template>
+
+    <template v-else-if="name === 'hash'">
+      <path d="M5 9h14" />
+      <path d="M5 15h14" />
+      <path d="M10 4L8 20" />
+      <path d="M16 4l-2 16" />
+    </template>
+
+    <template v-else-if="name === 'sliders'">
+      <path d="M4 21v-7" />
+      <path d="M4 10V3" />
+      <path d="M12 21v-9" />
+      <path d="M12 8V3" />
+      <path d="M20 21v-5" />
+      <path d="M20 12V3" />
+      <path d="M2 14h4" />
+      <path d="M10 8h4" />
+      <path d="M18 16h4" />
     </template>
   </svg>
 </template>

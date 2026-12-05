@@ -1,16 +1,6 @@
 interface Env {
   DB?: D1Database;
   JWT_SECRET?: string;
-  TURNSTILE_SITE_KEY?: string;
-  TURNSTILE_SECRET?: string;
-  TURNSTILE_HOSTNAMES?: string;
-}
-
-interface TurnstileVerifyResponse {
-  success?: boolean;
-  action?: string;
-  hostname?: string;
-  "error-codes"?: string[];
 }
 
 type UserRole = "admin" | "user";
@@ -273,88 +263,6 @@ function generatePersonalId(): string {
   return `u_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
-const DEFAULT_TURNSTILE_SITE_KEY = "0x4AAAAAAGgtD0azMC6oZped";
-
-function getTurnstileConfig(env: Env): { enabled: boolean; siteKey: string; secret: string } {
-  const siteKey = (env.TURNSTILE_SITE_KEY || DEFAULT_TURNSTILE_SITE_KEY).trim();
-  const secret = (env.TURNSTILE_SECRET || "").trim();
-  const enabled = Boolean(siteKey && secret);
-  return { enabled, siteKey, secret };
-}
-
-async function verifyTurnstileToken(
-  env: Env,
-  request: Request,
-  token: unknown,
-  allowedActions: string[]
-): Promise<Response | null> {
-  const cfg = getTurnstileConfig(env);
-  if (!cfg.enabled) return null;
-
-  if (typeof token !== "string" || token.trim().length === 0 || token.length > 2048) {
-    return jsonRes({ error: "请先完成 Cloudflare 人机安全验证" }, 403);
-  }
-
-  const clientIp =
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "";
-
-  const formData = new URLSearchParams({
-    secret: cfg.secret,
-    response: token.trim(),
-  });
-  if (clientIp) formData.set("remoteip", clientIp);
-
-  let result: TurnstileVerifyResponse;
-  try {
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      signal: AbortSignal.timeout(10_000),
-      body: formData,
-    });
-    if (!res.ok) {
-      return jsonRes({ error: "Cloudflare 安全验证服务响应异常，请重试" }, 403);
-    }
-    result = (await res.json()) as TurnstileVerifyResponse;
-  } catch {
-    return jsonRes({ error: "Cloudflare 安全验证超时或网络异常，请重试" }, 403);
-  }
-
-  if (!result.success) {
-    const codes = Array.isArray(result["error-codes"]) ? result["error-codes"] : [];
-    if (codes.includes("invalid-input-secret") || codes.includes("missing-input-secret")) {
-      return jsonRes(
-        { error: "后端 TURNSTILE_SECRET 密钥配置有误，请检查 Cloudflare Pages 环境变量" },
-        403
-      );
-    }
-    if (codes.includes("timeout-or-duplicate")) {
-      return jsonRes({ error: "人机验证已过期或已使用，请重新勾选后再试" }, 403);
-    }
-    const detail = codes.length > 0 ? `（${codes.join(", ")}）` : "";
-    return jsonRes({ error: `Cloudflare 人机验证未通过${detail}，请重新勾选` }, 403);
-  }
-
-  if (result.action && !allowedActions.includes(result.action)) {
-    return jsonRes({ error: "安全验证场景不匹配，请刷新后重试" }, 403);
-  }
-
-  const configuredHosts = (env.TURNSTILE_HOSTNAMES || "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
-  const requestHost = new URL(request.url).hostname.toLowerCase();
-  const allowedHosts = new Set(configuredHosts.length > 0 ? configuredHosts : [requestHost]);
-
-  if (result.hostname && !allowedHosts.has(result.hostname.toLowerCase())) {
-    return jsonRes({ error: "安全验证域名不匹配，请检查 Turnstile 域名配置" }, 403);
-  }
-
-  return null;
-}
-
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env, params } = context;
   const method = request.method.toUpperCase();
@@ -369,11 +277,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   try {
     // 1. 账号接口：/api/auth/*
     if (segments[0] === "auth") {
-      if (segments[1] === "turnstile-config" && method === "GET") {
-        const cfg = getTurnstileConfig(env);
-        return jsonRes({ enabled: cfg.enabled, siteKey: cfg.siteKey });
-      }
-
       if (segments[1] === "me" && method === "GET") {
         const user = await getCurrentUser(env.DB, request, secret);
         if (user && user.status === "banned") {
@@ -395,14 +298,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
       if (segments[1] === "register" && method === "POST") {
         const body = await readJsonBody(request);
-        const turnstileErr = await verifyTurnstileToken(
-          env,
-          request,
-          body.turnstileToken ?? body["cf-turnstile-response"],
-          ["register"]
-        );
-        if (turnstileErr) return turnstileErr;
-
         const username = String(body.username || "").trim();
         const email = String(body.email || "").trim().toLowerCase() || null;
         const password = String(body.password || "");
@@ -462,14 +357,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
 
       if (segments[1] === "login" && method === "POST") {
         const body = await readJsonBody(request);
-        const turnstileErr = await verifyTurnstileToken(
-          env,
-          request,
-          body.turnstileToken ?? body["cf-turnstile-response"],
-          ["login", "admin_login"]
-        );
-        if (turnstileErr) return turnstileErr;
-
         const account = String(body.account || body.username || body.email || "").trim();
         const password = String(body.password || "");
         if (!account || !password) {
@@ -591,14 +478,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         }
 
         const body = await readJsonBody(request);
-        const turnstileErr = await verifyTurnstileToken(
-          env,
-          request,
-          body.turnstileToken ?? body["cf-turnstile-response"],
-          ["admin_register"]
-        );
-        if (turnstileErr) return turnstileErr;
-
         const email = String(body.email || "").trim().toLowerCase() || null;
         const password = String(body.password || "");
 
