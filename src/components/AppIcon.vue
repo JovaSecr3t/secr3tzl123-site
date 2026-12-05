@@ -44,7 +44,11 @@ export type IconName =
   | "check"
   | "edit"
   | "hash"
-  | "sliders";
+  | "sliders"
+  | "bell"
+  | "megaphone"
+  | "user-plus"
+  | "pin";
 
 withDefaults(
   defineProps<{
@@ -332,6 +336,29 @@ withDefaults(
       <path d="M2 14h4" />
       <path d="M10 8h4" />
       <path d="M18 16h4" />
+    </template>
+
+    <template v-else-if="name === 'bell'">
+      <path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 5 2 6.5 2 6.5H4.5s2-1.5 2-6.5z" />
+      <path d="M10 19.5a2 2 0 0 0 4 0" />
+    </template>
+
+    <template v-else-if="name === 'megaphone'">
+      <path d="M3 11v2a1 1 0 0 0 1 1h2.5l6.5 4V6L6.5 10H4a1 1 0 0 0-1 1z" />
+      <path d="M16.5 9.5a4 4 0 0 1 0 5" />
+      <path d="M19 7a7.5 7.5 0 0 1 0 10" />
+    </template>
+
+    <template v-else-if="name === 'user-plus'">
+      <circle cx="9.5" cy="8" r="3.8" />
+      <path d="M3 19.5a6.5 6.5 0 0 1 13 0" />
+      <path d="M19 8v6" />
+      <path d="M16 11h6" />
+    </template>
+
+    <template v-else-if="name === 'pin'">
+      <path d="M12 17v5" />
+      <path d="M9 4h6l1 5 2.5 2.5V14H5.5v-2.5L8 9l1-5z" />
     </template>
   </svg>
 </template>

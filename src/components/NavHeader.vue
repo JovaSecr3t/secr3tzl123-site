@@ -18,6 +18,9 @@ defineProps<{
   theme: ThemeMode;
   palette: PaletteKey;
   palettes: PaletteOption[];
+  unreadDmCount: number;
+  unreadNotifCount: number;
+  incomingFriendCount: number;
 }>();
 
 const emit = defineEmits<{
@@ -72,6 +75,43 @@ const emit = defineEmits<{
         >
           <AppIcon name="sparkles" :size="15" />
           <span>日常动态</span>
+        </button>
+        <button
+          type="button"
+          class="nav-pill"
+          :class="{ active: activeTab === 'friends' }"
+          @click="emit('update:activeTab', 'friends')"
+        >
+          <AppIcon name="users" :size="15" />
+          <span>好友</span>
+          <span v-if="isLoggedIn && incomingFriendCount > 0" class="nav-badge">
+            {{ incomingFriendCount > 99 ? "99+" : incomingFriendCount }}
+          </span>
+        </button>
+        <button
+          type="button"
+          class="nav-pill"
+          :class="{ active: activeTab === 'chat' }"
+          @click="emit('update:activeTab', 'chat')"
+        >
+          <AppIcon name="message-circle" :size="15" />
+          <span>私聊</span>
+          <span v-if="isLoggedIn && unreadDmCount > 0" class="nav-badge">
+            {{ unreadDmCount > 99 ? "99+" : unreadDmCount }}
+          </span>
+        </button>
+        <button
+          v-if="isLoggedIn"
+          type="button"
+          class="nav-pill"
+          :class="{ active: activeTab === 'notifications' }"
+          @click="emit('update:activeTab', 'notifications')"
+        >
+          <AppIcon name="bell" :size="15" />
+          <span>通知</span>
+          <span v-if="unreadNotifCount > 0" class="nav-badge">
+            {{ unreadNotifCount > 99 ? "99+" : unreadNotifCount }}
+          </span>
         </button>
         <button
           type="button"

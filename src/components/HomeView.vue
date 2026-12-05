@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import AppIcon from "./AppIcon.vue";
 import { formatTime, getInitials } from "../utils/community";
-import type { AuthMode, FrontendTab, NoteItem, PostItem } from "../types/community";
+import type {
+  AnnouncementItem,
+  AuthMode,
+  FrontendTab,
+  NoteItem,
+  PostItem,
+} from "../types/community";
 
 defineProps<{
   isLoggedIn: boolean;
@@ -12,6 +18,7 @@ defineProps<{
   loadingData: boolean;
   publicPosts: PostItem[];
   publicNotes: NoteItem[];
+  announcements: AnnouncementItem[];
 }>();
 
 const emit = defineEmits<{
@@ -71,10 +78,26 @@ const emit = defineEmits<{
         <button
           type="button"
           class="btn-ghost icon-inline"
+          @click="emit('navigate', 'chat')"
+        >
+          <AppIcon name="message-circle" :size="15" />
+          <span>好友私聊</span>
+        </button>
+        <button
+          type="button"
+          class="btn-ghost icon-inline"
+          @click="emit('navigate', 'friends')"
+        >
+          <AppIcon name="user-plus" :size="15" />
+          <span>添加好友</span>
+        </button>
+        <button
+          type="button"
+          class="btn-ghost icon-inline"
           @click="emit('navigate', 'private_space')"
         >
           <AppIcon name="lock" :size="15" />
-          <span>进入私密空间</span>
+          <span>私密空间</span>
         </button>
       </div>
     </div>
@@ -103,6 +126,35 @@ const emit = defineEmits<{
           </div>
           <div class="stat-num">{{ publicNotes.length }}</div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section v-if="announcements.length > 0" class="glass-card announcement-card">
+    <div class="section-header" style="margin-bottom: 12px">
+      <div class="icon-inline">
+        <span class="metric-icon accent" style="width: 32px; height: 32px; border-radius: 10px">
+          <AppIcon name="megaphone" :size="16" />
+        </span>
+        <div>
+          <h2 class="section-title" style="font-size: 16.5px">站点公告</h2>
+          <p class="section-sub" style="margin-top: 0">管理员发布的最新通知与社区动态</p>
+        </div>
+      </div>
+    </div>
+    <div class="feed-list" style="gap: 10px">
+      <div v-for="ann in announcements.slice(0, 3)" :key="ann.id" class="moment-card" style="padding: 14px 16px">
+        <div class="card-meta">
+          <div class="row-gap" style="gap: 8px">
+            <span v-if="ann.is_pinned" class="vis-badge public icon-inline">
+              <AppIcon name="pin" :size="11" />
+              <span>置顶</span>
+            </span>
+            <strong style="font-size: 14.5px; color: var(--text-main)">{{ ann.title }}</strong>
+          </div>
+          <span>{{ ann.author_name }} · {{ formatTime(ann.created_at) }}</span>
+        </div>
+        <p class="card-text" style="font-size: 14px">{{ ann.content }}</p>
       </div>
     </div>
   </section>

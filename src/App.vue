@@ -2,33 +2,46 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import AdminConsoleView from "./components/AdminConsoleView.vue";
 import AppIcon from "./components/AppIcon.vue";
+import ChatView from "./components/ChatView.vue";
 import CommunityModals from "./components/CommunityModals.vue";
 import CommunityView from "./components/CommunityView.vue";
+import FriendsView from "./components/FriendsView.vue";
 import HomeView from "./components/HomeView.vue";
 import MomentsView from "./components/MomentsView.vue";
 import NavHeader from "./components/NavHeader.vue";
+import NotificationsView from "./components/NotificationsView.vue";
 import PrivateSpaceView from "./components/PrivateSpaceView.vue";
 import ProfileView from "./components/ProfileView.vue";
 import ToastBanner from "./components/ToastBanner.vue";
+import UserProfileModal from "./components/UserProfileModal.vue";
 import {
   MOODS,
   PALETTES,
   TOKEN_KEY,
   type AdminSubTab,
   type AdminUserItem,
+  type AnnouncementItem,
   type AuthMode,
   type AuthSessionResponse,
   type CommentItem,
   type CommentNode,
+  type ConversationItem,
+  type DirectMessageItem,
+  type FriendItem,
+  type FriendsOverviewResponse,
   type FrontendTab,
   type NoteItem,
+  type NotificationItem,
+  type NotificationsResponse,
   type PaletteKey,
   type PostItem,
+  type PublicUserProfileResponse,
   type PwdChecks,
   type RegSuccessInfo,
   type ReplyTarget,
   type ThemeMode,
   type UserRole,
+  type UserSearchItem,
   type UserStatus,
 } from "./types/community";
 import {
@@ -99,7 +112,43 @@ const profileIdInput = ref<string>("");
 const savingPersonalId = ref<boolean>(false);
 const posts = ref<PostItem[]>([]);
 const notes = ref<NoteItem[]>([]);
+const announcements = ref<AnnouncementItem[]>([]);
 const loadingData = ref<boolean>(true);
+
+// 站点公告表单（管理员）
+const announcementTitle = ref<string>("");
+const announcementContent = ref<string>("");
+const announcementPinned = ref<boolean>(true);
+const publishingAnnouncement = ref<boolean>(false);
+
+// 好友系统状态
+const friendsList = ref<FriendItem[]>([]);
+const incomingFriendRequests = ref<FriendItem[]>([]);
+const outgoingFriendRequests = ref<FriendItem[]>([]);
+const loadingFriends = ref<boolean>(false);
+const userSearchQuery = ref<string>("");
+const userSearchResults = ref<UserSearchItem[]>([]);
+const searchingUsers = ref<boolean>(false);
+
+// 私聊系统状态
+const conversations = ref<ConversationItem[]>([]);
+const activeChatPeerId = ref<string | null>(null);
+const activeChatPeerName = ref<string>("");
+const activeChatPeerUid = ref<number | null>(null);
+const directMessages = ref<DirectMessageItem[]>([]);
+const loadingMessages = ref<boolean>(false);
+const sendingMessage = ref<boolean>(false);
+const messageInput = ref<string>("");
+
+// 站内消息提醒状态
+const notificationsList = ref<NotificationItem[]>([]);
+const unreadNotifCount = ref<number>(0);
+const unreadDmCount = ref<number>(0);
+const loadingNotifications = ref<boolean>(false);
+
+// 他人公开主页弹窗状态
+const viewingUserProfile = ref<PublicUserProfileResponse | null>(null);
+const loadingUserProfile = ref<boolean>(false);
 
 // 社区评论与楼中楼回复状态
 const openCommentPostId = ref<string | null>(null);
@@ -220,7 +269,10 @@ function applyUserSession(res: AuthSessionResponse): void {
   userId.value = res.id || null;
   userUid.value = res.uid ?? null;
   userPersonalId.value = res.personal_id || res.id || "";
-  personalIdChanged.value = Boolean(res.personal_id_changed);
+  personalIdChanged.value =
+    res.can_change_personal_id !== undefined
+      ? !res.can_change_personal_id
+      : Boolean(res.personal_id_changed);
   userName.value = res.username || "";
   userEmail.value = res.email || null;
   userRole.value = res.role || "user";
@@ -241,8 +293,24 @@ function clearUserSession(): void {
   userStatus.value = "active";
   profileNameInput.value = "";
   profileIdInput.value = "";
+  friendsList.value = [];
+  incomingFriendRequests.value = [];
+  outgoingFriendRequests.value = [];
+  userSearchResults.value = [];
+  conversations.value = [];
+  activeChatPeerId.value = null;
+  activeChatPeerName.value = "";
+  activeChatPeerUid.value = null;
+  directMessages.value = [];
+  notificationsList.value = [];
+  unreadNotifCount.value = 0;
+  unreadDmCount.value = 0;
   resetCommentsState();
-  if (activeTab.value === "private_space" || activeTab.value === "profile") {
+  if (
+    activeTab.value === "private_space" ||
+    activeTab.value === "profile" ||
+    activeTab.value === "notifications"
+  ) {
     activeTab.value = "home";
   }
 }
@@ -254,17 +322,286 @@ function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 async function fetchAllData(): Promise<void> {
   loadingData.value = true;
   try {
-    const [postsData, notesData] = await Promise.all([
+    const [postsData, notesData, annData] = await Promise.all([
       request<PostItem[]>("/api/posts"),
       request<NoteItem[]>("/api/notes"),
+      request<AnnouncementItem[]>("/api/announcements").catch(() => [] as AnnouncementItem[]),
     ]);
     posts.value = postsData;
     notes.value = notesData;
+    announcements.value = annData;
   } catch (err: unknown) {
     showNotice(getErrorMessage(err, "加载数据失败"));
   } finally {
     loadingData.value = false;
   }
+}
+
+async function fetchFriends(): Promise<void> {
+  if (!isLoggedIn.value) return;
+  loadingFriends.value = true;
+  try {
+    const data = await request<FriendsOverviewResponse>("/api/friends");
+    friendsList.value = data.friends || [];
+    incomingFriendRequests.value = data.incoming || [];
+    outgoingFriendRequests.value = data.outgoing || [];
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "加载好友列表失败"));
+  } finally {
+    loadingFriends.value = false;
+  }
+}
+
+async function handleSearchUsers(): Promise<void> {
+  const q = userSearchQuery.value.trim();
+  if (!q) {
+    userSearchResults.value = [];
+    return;
+  }
+  searchingUsers.value = true;
+  try {
+    userSearchResults.value = await request<UserSearchItem[]>(
+      `/api/users/search?q=${encodeURIComponent(q)}`
+    );
+    if (userSearchResults.value.length === 0) {
+      showNotice("未找到匹配的用户");
+    }
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "搜索用户失败"));
+  } finally {
+    searchingUsers.value = false;
+  }
+}
+
+async function handleSendFriendRequest(targetId: string): Promise<void> {
+  if (!isLoggedIn.value) {
+    openAuthModal("login");
+    return;
+  }
+  try {
+    const res = await request<{ message?: string }>("/api/friends/request", {
+      method: "POST",
+      body: JSON.stringify({ target_user_id: targetId }),
+    });
+    showNotice(res.message || "好友申请已发送");
+    await Promise.all([fetchFriends(), fetchConversations()]);
+    if (userSearchQuery.value.trim()) await handleSearchUsers();
+    if (viewingUserProfile.value?.user.id === targetId) {
+      await openUserProfile(targetId);
+    }
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "发送好友申请失败"));
+  }
+}
+
+async function handleAcceptFriendRequest(friendshipId: string): Promise<void> {
+  try {
+    await request(`/api/friends/${friendshipId}/accept`, { method: "POST" });
+    showNotice("已同意好友申请，现在可以开始私聊了");
+    await Promise.all([fetchFriends(), fetchConversations()]);
+    if (userSearchQuery.value.trim()) await handleSearchUsers();
+    if (viewingUserProfile.value?.friendship_id === friendshipId) {
+      await openUserProfile(viewingUserProfile.value.user.id);
+    }
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "同意申请失败"));
+  }
+}
+
+async function handleRemoveFriendship(friendshipId: string, label: string): Promise<void> {
+  if (!window.confirm(`确定要${label}吗？`)) return;
+  try {
+    await request(`/api/friends/${friendshipId}`, { method: "DELETE" });
+    showNotice("操作成功");
+    await Promise.all([fetchFriends(), fetchConversations()]);
+    if (userSearchQuery.value.trim()) await handleSearchUsers();
+    if (viewingUserProfile.value?.friendship_id === friendshipId) {
+      await openUserProfile(viewingUserProfile.value.user.id);
+    }
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "操作失败"));
+  }
+}
+
+async function fetchConversations(): Promise<void> {
+  if (!isLoggedIn.value) return;
+  try {
+    const list = await request<ConversationItem[]>("/api/messages/conversations");
+    conversations.value = list;
+    unreadDmCount.value = list.reduce((sum, c) => sum + (c.unread_count || 0), 0);
+  } catch {
+    // silent refresh
+  }
+}
+
+async function fetchChatMessages(peerId: string): Promise<void> {
+  if (!isLoggedIn.value || !peerId) return;
+  loadingMessages.value = true;
+  try {
+    directMessages.value = await request<DirectMessageItem[]>(`/api/messages/${peerId}`);
+    await Promise.all([fetchConversations(), fetchNotifications()]);
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "加载聊天记录失败"));
+  } finally {
+    loadingMessages.value = false;
+  }
+}
+
+async function selectChatPeer(conv: ConversationItem): Promise<void> {
+  activeChatPeerId.value = conv.peer_id;
+  activeChatPeerName.value = conv.peer_name;
+  activeChatPeerUid.value = conv.peer_uid;
+  await fetchChatMessages(conv.peer_id);
+}
+
+async function openChatWithPeer(peer: {
+  id: string;
+  uid: number;
+  personal_id: string;
+  username: string;
+}): Promise<void> {
+  viewingUserProfile.value = null;
+  activeTab.value = "chat";
+  activeChatPeerId.value = peer.id;
+  activeChatPeerName.value = peer.username;
+  activeChatPeerUid.value = peer.uid;
+  await fetchConversations();
+  await fetchChatMessages(peer.id);
+}
+
+async function handleSendDirectMessage(): Promise<void> {
+  if (!activeChatPeerId.value || !messageInput.value.trim()) return;
+  sendingMessage.value = true;
+  try {
+    const msg = await request<DirectMessageItem>(`/api/messages/${activeChatPeerId.value}`, {
+      method: "POST",
+      body: JSON.stringify({ content: messageInput.value.trim() }),
+    });
+    directMessages.value.push(msg);
+    messageInput.value = "";
+    await fetchConversations();
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "发送消息失败"));
+  } finally {
+    sendingMessage.value = false;
+  }
+}
+
+async function fetchNotifications(): Promise<void> {
+  if (!isLoggedIn.value) return;
+  loadingNotifications.value = true;
+  try {
+    const data = await request<NotificationsResponse>("/api/notifications");
+    notificationsList.value = data.items || [];
+    unreadNotifCount.value = data.unread_count || 0;
+    unreadDmCount.value = data.unread_dm_count || 0;
+  } catch {
+    // silent
+  } finally {
+    loadingNotifications.value = false;
+  }
+}
+
+async function handleMarkAllNotificationsRead(): Promise<void> {
+  try {
+    await request("/api/notifications/read-all", { method: "POST" });
+    notificationsList.value = notificationsList.value.map((n) => ({ ...n, is_read: true }));
+    unreadNotifCount.value = 0;
+    showNotice("已全部标为已读");
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "操作失败"));
+  }
+}
+
+async function handleClickNotification(item: NotificationItem): Promise<void> {
+  if (!item.is_read) {
+    item.is_read = true;
+    unreadNotifCount.value = Math.max(0, unreadNotifCount.value - 1);
+    void request(`/api/notifications/${item.id}/read`, { method: "POST" }).catch(() => {});
+  }
+  if (item.type === "dm" && item.actor_id) {
+    await openChatWithPeer({
+      id: item.actor_id,
+      uid: item.actor_uid || 0,
+      personal_id: item.actor_id,
+      username: item.actor_name || "好友",
+    });
+  } else if (item.target_id) {
+    const found = posts.value.find((p) => p.id === item.target_id);
+    if (found) readingPost.value = found;
+    else activeTab.value = "community";
+  }
+}
+
+async function openUserProfile(userKey: string): Promise<void> {
+  if (!userKey) return;
+  loadingUserProfile.value = true;
+  viewingUserProfile.value = null;
+  try {
+    viewingUserProfile.value = await request<PublicUserProfileResponse>(
+      `/api/users/${encodeURIComponent(userKey)}`
+    );
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "加载用户主页失败"));
+  } finally {
+    loadingUserProfile.value = false;
+  }
+}
+
+async function handlePublishAnnouncement(): Promise<void> {
+  if (!announcementTitle.value.trim() || !announcementContent.value.trim()) return;
+  publishingAnnouncement.value = true;
+  try {
+    const created = await request<AnnouncementItem>("/api/announcements", {
+      method: "POST",
+      body: JSON.stringify({
+        title: announcementTitle.value.trim(),
+        content: announcementContent.value.trim(),
+        is_pinned: announcementPinned.value,
+      }),
+    });
+    announcements.value = [created, ...announcements.value];
+    announcementTitle.value = "";
+    announcementContent.value = "";
+    showNotice("站点公告已发布");
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "发布公告失败"));
+  } finally {
+    publishingAnnouncement.value = false;
+  }
+}
+
+async function handleToggleAnnouncementPin(ann: AnnouncementItem): Promise<void> {
+  try {
+    const nextPinned = !ann.is_pinned;
+    await request(`/api/announcements/${ann.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_pinned: nextPinned }),
+    });
+    ann.is_pinned = nextPinned;
+    announcements.value.sort(
+      (a, b) => Number(b.is_pinned) - Number(a.is_pinned) || b.created_at.localeCompare(a.created_at)
+    );
+    showNotice(nextPinned ? "公告已置顶" : "已取消置顶");
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "操作失败"));
+  }
+}
+
+async function handleDeleteAnnouncement(id: string): Promise<void> {
+  if (!window.confirm("确定要删除这条公告吗？")) return;
+  try {
+    await request(`/api/announcements/${id}`, { method: "DELETE" });
+    announcements.value = announcements.value.filter((a) => a.id !== id);
+    showNotice("公告已删除");
+  } catch (err: unknown) {
+    showNotice(getErrorMessage(err, "删除公告失败"));
+  }
+}
+
+async function fetchSocialData(): Promise<void> {
+  if (!isLoggedIn.value) return;
+  await Promise.all([fetchFriends(), fetchConversations(), fetchNotifications()]);
 }
 
 async function checkSession(): Promise<void> {
@@ -353,6 +690,9 @@ function navigateTab(tab: FrontendTab): void {
     return;
   }
   activeTab.value = tab;
+  if (tab === "friends" && isLoggedIn.value) void fetchFriends();
+  if (tab === "chat" && isLoggedIn.value) void fetchConversations();
+  if (tab === "notifications" && isLoggedIn.value) void fetchNotifications();
 }
 
 function openAuthModal(mode: AuthMode = "login"): void {
@@ -443,7 +783,7 @@ async function handleFrontendAuth(): Promise<void> {
     applyUserSession(res);
     passwordInput.value = "";
     confirmPasswordInput.value = "";
-    await fetchAllData();
+    await Promise.all([fetchAllData(), fetchSocialData()]);
 
     if (isLogin) {
       showAuthModal.value = false;
@@ -891,7 +1231,7 @@ onMounted(async () => {
 
   window.addEventListener("popstate", syncRoute);
   await checkSession();
-  await fetchAllData();
+  await Promise.all([fetchAllData(), fetchSocialData()]);
   if (isAdminRoute.value) {
     await fetchAdminStatus();
     if (isAdmin.value) await fetchAdminUsers();
@@ -942,6 +1282,11 @@ onUnmounted(() => {
     :admin-total-users="adminTotalUsers"
     :restricted-users-count="restrictedUsersCount"
     :public-posts="publicPosts"
+    :announcements="announcements"
+    v-model:announcement-title="announcementTitle"
+    v-model:announcement-content="announcementContent"
+    v-model:announcement-pinned="announcementPinned"
+    :publishing-announcement="publishingAnnouncement"
     :loading-admin="loadingAdmin"
     @toggle-admin-login-pwd="pwdVisible.adminLogin = !pwdVisible.adminLogin"
     @toggle-admin-reg-pwd="pwdVisible.adminReg = !pwdVisible.adminReg"
@@ -950,6 +1295,9 @@ onUnmounted(() => {
     @admin-register="handleAdminRegister"
     @refresh-users="fetchAdminUsers"
     @refresh-posts="fetchAllData"
+    @publish-announcement="handlePublishAnnouncement"
+    @toggle-announcement-pin="handleToggleAnnouncementPin"
+    @delete-announcement="handleDeleteAnnouncement"
     @toggle-user-role="handleToggleUserRole"
     @set-user-status="handleSetUserStatus"
     @read-post="readingPost = $event"
@@ -963,7 +1311,7 @@ onUnmounted(() => {
   <!-- 前台主社区界面 -->
   <div v-else class="site-wrapper">
     <NavHeader
-      v-model:active-tab="activeTab"
+      :active-tab="activeTab"
       :is-logged-in="isLoggedIn"
       :is-admin="isAdmin"
       :display-current-user="displayCurrentUser"
@@ -971,6 +1319,10 @@ onUnmounted(() => {
       :theme="theme"
       :palette="palette"
       :palettes="PALETTES"
+      :unread-dm-count="unreadDmCount"
+      :unread-notif-count="unreadNotifCount"
+      :incoming-friend-count="incomingFriendRequests.length"
+      @update:active-tab="navigateTab"
       @open-post="openPostModal"
       @open-profile="openProfileTab"
       @go-admin="goToPath('/admin')"
@@ -996,6 +1348,7 @@ onUnmounted(() => {
         :loading-data="loadingData"
         :public-posts="publicPosts"
         :public-notes="publicNotes"
+        :announcements="announcements"
         @navigate="navigateTab"
         @read-post="readingPost = $event"
         @open-auth="openAuthModal"
@@ -1043,6 +1396,60 @@ onUnmounted(() => {
         @open-auth="openAuthModal"
         @toggle-note-visibility="handleToggleNoteVisibility"
         @delete-note="handleDeleteNote"
+      />
+
+      <FriendsView
+        v-else-if="activeTab === 'friends'"
+        v-model:user-search-query="userSearchQuery"
+        :is-logged-in="isLoggedIn"
+        :is-disabled-user="isDisabledUser"
+        :friends="friendsList"
+        :incoming-requests="incomingFriendRequests"
+        :outgoing-requests="outgoingFriendRequests"
+        :loading-friends="loadingFriends"
+        :user-search-results="userSearchResults"
+        :searching-users="searchingUsers"
+        @open-auth="openAuthModal"
+        @refresh-friends="fetchFriends"
+        @search-users="handleSearchUsers"
+        @send-request="handleSendFriendRequest"
+        @accept-request="handleAcceptFriendRequest"
+        @remove-friendship="handleRemoveFriendship"
+        @open-chat="openChatWithPeer"
+        @open-user="openUserProfile"
+      />
+
+      <ChatView
+        v-else-if="activeTab === 'chat'"
+        v-model:message-input="messageInput"
+        :is-logged-in="isLoggedIn"
+        :is-disabled-user="isDisabledUser"
+        :conversations="conversations"
+        :active-peer-id="activeChatPeerId"
+        :active-peer-name="activeChatPeerName"
+        :active-peer-uid="activeChatPeerUid"
+        :messages="directMessages"
+        :loading-messages="loadingMessages"
+        :sending-message="sendingMessage"
+        @open-auth="openAuthModal"
+        @go-friends="navigateTab('friends')"
+        @refresh-conversations="fetchConversations"
+        @select-peer="selectChatPeer"
+        @refresh-messages="activeChatPeerId && fetchChatMessages(activeChatPeerId)"
+        @send-message="handleSendDirectMessage"
+        @open-user="openUserProfile"
+      />
+
+      <NotificationsView
+        v-else-if="activeTab === 'notifications'"
+        :is-logged-in="isLoggedIn"
+        :notifications="notificationsList"
+        :unread-count="unreadNotifCount"
+        :loading-notifications="loadingNotifications"
+        @open-auth="openAuthModal"
+        @refresh="fetchNotifications"
+        @mark-all-read="handleMarkAllNotificationsRead"
+        @click-item="handleClickNotification"
       />
 
       <PrivateSpaceView
@@ -1115,5 +1522,18 @@ onUnmounted(() => {
     @copy="handleCopy"
     @finish-reg-success="finishRegSuccess"
     @close-reading-post="readingPost = null"
+  />
+
+  <UserProfileModal
+    :profile="viewingUserProfile"
+    :loading="loadingUserProfile"
+    :is-logged-in="isLoggedIn"
+    :is-disabled-user="isDisabledUser"
+    @close="viewingUserProfile = null; loadingUserProfile = false"
+    @send-request="handleSendFriendRequest"
+    @accept-request="handleAcceptFriendRequest"
+    @remove-friendship="handleRemoveFriendship"
+    @open-chat="openChatWithPeer"
+    @read-post="readingPost = $event; viewingUserProfile = null"
   />
 </template>
